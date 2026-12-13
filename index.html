@@ -227,6 +227,11 @@
     .toast span { overflow:hidden; text-overflow:ellipsis; }
     .toast button { border:none; background:none; color:#64A8FF; font-size:15px; font-weight:700; padding:2px 4px; }
     .quick-add { display:flex; align-items:center; gap:12px; padding:10px 12px 10px 16px; }
+    .kind-seg { display:flex; gap:6px; padding:8px; }
+    .kind-seg button { flex:1; display:inline-flex; align-items:center; justify-content:center; gap:5px; height:34px; border:none; border-radius:10px; background:var(--fill); color:var(--label2); font-size:14px; font-weight:600; transition:background .2s,color .2s; }
+    .kind-seg button b { font-size:12px; font-weight:700; padding:1px 6px; border-radius:99px; background:var(--fill); color:var(--label2); font-variant-numeric:tabular-nums; }
+    .kind-seg button.on { background:var(--blue); color:#fff; }
+    .kind-seg button.on b { background:rgba(255,255,255,.25); color:#fff; }
     .due-chip { flex:1; height:36px; border-radius:11px; border:none; background:var(--card); color:var(--label); font-size:14px; font-weight:500; }
     .due-chip.on { background:var(--blue); color:#fff; }
 
@@ -2051,6 +2056,8 @@ function App() {
   const [activeTab, setActiveTab] = useState("work");
   const [activeSubcat, setActiveSubcat] = useState("All");
   const [filter, setFilter] = useState("Active");
+  const [kind, setKind] = useState(() => { try { return localStorage.getItem("mytasks_kind_filter") || "all"; } catch { return "all"; } });
+  const pickKind = k => { window.fx?.haptic(); setKind(k); try { localStorage.setItem("mytasks_kind_filter", k); } catch { } };
   const [selectedItem, setSelectedItem] = useState(null);
   const [formTitle, setFormTitle] = useState("");
   const [formNote, setFormNote] = useState("");
@@ -2077,8 +2084,10 @@ function App() {
   const totalActive = items.filter(i => !i.done).length;
   const totalDone = items.filter(i => i.done).length;
   const totalPct = items.length ? Math.round((totalDone / items.length) * 100) : 0;
+  const kindOk = i => kind === "all" || (kind === "repeat" ? !!i.repeat : !i.repeat);
   const visibleItems = items.filter(i => {
     if (i.category !== activeTab) return false;
+    if (!kindOk(i)) return false;
     if (filter === "Active") return !i.done;
     if (filter === "Done") return i.done;
     return true;
@@ -2556,16 +2565,22 @@ function App() {
           </div>
 
           <div className="group fill" style={{ marginTop: 12 }}>
-            <div className="row quick-add" style={{ "--inset": "52px" }}>
-              <span style={{ width: 24, height: 24, borderRadius: "50%", background: "var(--blue)", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}><PlusIcon size={12} /></span>
-              <input className="field" value={quickTitle} onChange={e => setQuickTitle(e.target.value)} onKeyDown={e => e.key === "Enter" && quickAdd()} placeholder={`Add to ${currentCat.label}…`} enterKeyHint="done" />
-              {quickTitle.trim()
-                ? <button className="capsule" style={{ background: "var(--blue)", color: "#fff" }} onClick={quickAdd}>Add</button>
-                : <button className="nav-btn" style={{ fontSize: 15, padding: "4px 2px" }} onClick={openAdd}>Details</button>}
-            </div>
+            {(() => {
+              const inTab = items.filter(i => i.category === activeTab && !i.done);
+              const n = { all: inTab.length, oneoff: inTab.filter(i => !i.repeat).length, repeat: inTab.filter(i => i.repeat).length };
+              return (
+                <div className="kind-seg">
+                  {[["all", "All"], ["oneoff", "One-off"], ["repeat", "Repeating"]].map(([k, l]) => (
+                    <button key={k} className={kind === k ? "on" : ""} onClick={() => kind !== k && pickKind(k)}>
+                      {k === "repeat" && <RepeatIcon size={13} />}{l}<b>{n[k]}</b>
+                    </button>
+                  ))}
+                </div>
+              );
+            })()}
             {visibleItems.length === 0 && (
               <div style={{ padding: "28px 16px", textAlign: "center", color: "var(--label2)", fontSize: 15, borderTop: ".5px solid var(--sep)" }}>
-                Nothing to do here. Type above to add a task.
+                {kind === "repeat" ? "No repeating tasks here." : kind === "oneoff" ? "No one-off tasks here." : "Nothing to do here."} Tap + to add one.
               </div>
             )}
             {visibleItems.map(item => {
