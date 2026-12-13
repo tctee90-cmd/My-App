@@ -515,6 +515,14 @@
       padding:10px 0; transition:bottom .25s ease; }
     .act-row.float-act::before { content:''; position:absolute; left:50%; top:0; bottom:0; width:min(420px, 92vw); transform:translateX(-50%); z-index:-1; border-radius:36px;
       background:color-mix(in srgb, var(--bg) 70%, transparent); -webkit-backdrop-filter:blur(18px); backdrop-filter:blur(18px); }
+    /* v22: while the keyboard is up, the app fits sheets and forms into the space above it */
+    body.kb-open .backdrop { inset:auto 0 auto 0; top:var(--vvt,0px); height:var(--vvh,100vh); }
+    body.kb-open .sheet { max-height:calc(var(--vvh,100vh) - 10px) !important; overscroll-behavior:contain; }
+    body.kb-open .sheet.fixed-sheet { height:calc(var(--vvh,100vh) - 10px) !important; padding-bottom:16px; }
+    body.kb-open .sheet.fixed-sheet > div[style*="flex: 1"] { display:none; }
+    body.kb-open .page-inner.form-page { position:fixed; left:0; right:0; top:var(--vvt,0px); height:var(--vvh,100vh); overflow-y:auto; overscroll-behavior:contain;
+      padding-top:calc(var(--safe-top,0px) + 10px) !important; padding-bottom:90px !important; z-index:60; background:var(--bg); -webkit-overflow-scrolling:touch; }
+    body.kb-open .act-row.float-act { bottom:auto; top:calc(var(--vvt,0px) + var(--vvh,100vh) - 76px); transition:none; z-index:70; }
     /* To Do: warm sunset colours, so it doesn't look like Expense */
     /* To Do: white pearl glass */
     .hero.lg.todo { --c1:#DCD6F7; --c2:#C9E4F5; --l1:rgba(200,205,220,.55); --l2:rgba(170,178,198,.75);
@@ -1901,11 +1909,25 @@ function LeaveTracker({ onLogsChanged, initialTab, toast, addSignal }) {
   let wasOpen = false, closeT = null;
   // Put the page back only once the keyboard has really gone (never while it is up, or iOS and the app fight)
   const settle = () => { clearTimeout(closeT); closeT = setTimeout(() => { if (window.innerHeight - vv.height < 80 && (window.scrollY || vv.offsetTop)) window.scrollTo(0, 0); }, 120); };
+  const root = document.documentElement;
+  // Scroll the box being typed in to the middle of its own sheet/form (we never move the page itself)
+  const reveal = () => {
+    const el = document.activeElement; if (!el || !/INPUT|TEXTAREA/.test(el.tagName)) return;
+    const box = el.closest(".sheet, .form-page"); if (!box) return;
+    const r = el.getBoundingClientRect(), b = box.getBoundingClientRect();
+    const target = box.scrollTop + (r.top - b.top) - (b.height - 80) / 2 + r.height / 2;
+    box.scrollTo({ top: Math.max(0, target), behavior: "smooth" });
+  };
+  let revealT = null;
+  document.addEventListener("focusin", () => { clearTimeout(revealT); revealT = setTimeout(reveal, 320); });
   const upd = () => {
     const kb = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
-    document.documentElement.style.setProperty("--kb", kb + "px");
+    root.style.setProperty("--kb", kb + "px");
+    root.style.setProperty("--vvh", vv.height + "px");
+    root.style.setProperty("--vvt", vv.offsetTop + "px");
     const open = window.innerHeight - vv.height > 80; // keyboard size only, ignoring iOS's own page slide
     document.body && document.body.classList.toggle("kb-open", open);
+    if (open && !wasOpen) { clearTimeout(revealT); revealT = setTimeout(reveal, 60); }
     if (open) clearTimeout(closeT);
     else if (wasOpen) settle();
     wasOpen = open;
@@ -2339,7 +2361,7 @@ function App() {
     return (
       <div>{expenseLayer}<SwipeBack onBack={onBack}>
         <NavBar left={null} title={isEdit ? "Edit Task" : "New Task"} right={null} />
-        <div className="page-inner" style={{ paddingTop: 10, paddingBottom: 120 }}>
+        <div className="page-inner form-page" style={{ paddingTop: 10, paddingBottom: 120 }}>
           <div className="section-label">List</div>
           <Segmented value={formCat} onChange={(k) => { setFormCat(k); setFormSubcat("General"); }} options={TAB_KEYS.map(k => ({ value: k, label: CATS[k].label }))} />
 
