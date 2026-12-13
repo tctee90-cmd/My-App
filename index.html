@@ -511,8 +511,10 @@
     .cal-d.today { outline:1.5px solid var(--label); outline-offset:1px; }
     .cal-d.pick { transform:scale(1.25); box-shadow:0 0 0 2px var(--blue); }
     /* New Task: Cancel / Add Task float above the keyboard */
-    .act-row.float-act { position:fixed; left:0; right:0; z-index:50; bottom:calc(var(--kb, 0px) + max(var(--safe-bottom), 14px));
-      padding:10px 0; transition:bottom .25s ease; }
+    .act-row.float-act { position:relative; margin-top:20px; padding:4px 0; }
+    .act-row.float-act::before { display:none; }
+    body.kb-open .act-row.float-act { position:fixed; left:0; right:0; margin:0; padding:10px 0; }
+    body.kb-open .act-row.float-act::before { display:block; }
     .act-row.float-act::before { content:''; position:absolute; left:50%; top:0; bottom:0; width:min(420px, 92vw); transform:translateX(-50%); z-index:-1; border-radius:36px;
       background:color-mix(in srgb, var(--bg) 70%, transparent); -webkit-backdrop-filter:blur(18px); backdrop-filter:blur(18px); }
     /* v22: while the keyboard is up, the app fits sheets and forms into the space above it */
@@ -523,6 +525,7 @@
     body.kb-open .page-inner.form-page { position:fixed; left:0; right:0; top:var(--vvt,0px); height:var(--vvh,100vh); overflow-y:auto; overscroll-behavior:contain;
       padding-top:calc(var(--safe-top,0px) + 10px) !important; padding-bottom:90px !important; z-index:60; background:var(--bg); -webkit-overflow-scrolling:touch; }
     body.kb-open .act-row.float-act { bottom:auto; top:calc(var(--vvt,0px) + var(--vvh,100vh) - 76px); transition:none; z-index:70; }
+    body:not(.kb-open) .act-row.float-act::before { display:none; }
     /* To Do: warm sunset colours, so it doesn't look like Expense */
     /* To Do: white pearl glass */
     .hero.lg.todo { --c1:#DCD6F7; --c2:#C9E4F5; --l1:rgba(200,205,220,.55); --l2:rgba(170,178,198,.75);
@@ -1289,37 +1292,11 @@ function LeaveCalendar({ logs, onPlan, toast }) {
   const fmtD = d => parseDue(d).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
   const span = (a, b) => a === b ? fmtD(a) : `${fmtD(a)} – ${fmtD(b)}`;
   const hasPH = PH_YEARS.includes(year);
-  const nowRef = useRef(null);
-  useEffect(() => { if (year === String(new Date().getFullYear()) && new Date().getMonth() > 1) setTimeout(() => nowRef.current?.scrollIntoView({ block: "center", behavior: "smooth" }), 350); }, [year]);
   return (
     <div>
       <div className="scroll-x" style={{ marginBottom: 12 }}>
         {years.map(y => <button key={y} className="chip" onClick={() => { window.fx?.haptic(); setYear(y); setPick(null); }} style={{ background: year === y ? "var(--blue)" : "var(--card)", color: year === y ? "#fff" : "var(--label)" }}>{y}</button>)}
       </div>
-      <div className="cal-legend">
-        <span><i className="cl-taken" />Taken <b>{takenDays}</b></span><span><i className="cl-plan" />Planned <b>{plannedDays}</b></span><span><i className="cl-ph" />Public holiday</span>
-      </div>
-      {pick && <div className="cal-float" onClick={() => setPick(null)}>{<><b>{fmtD(pick)}</b>{SG_PH[pick] ? ` · ${SG_PH[pick]}` : ""}{(dayMap[pick] || []).map(l => ` · ${l.label}${l.reason ? " (" + l.reason + ")" : ""}`).join("")}{!SG_PH[pick] && !dayMap[pick] ? (isWeekendStr(pick) ? " · Weekend" : " · Work day") : ""}</>}</div>}
-      <div className="cal-grid">
-        {Array.from({ length: 12 }).map((_, m) => {
-          const first = new Date(Number(year), m, 1), dim = new Date(Number(year), m + 1, 0).getDate(), lead = (first.getDay() + 6) % 7;
-          return (
-            <div key={m} className="cal-m" ref={m === new Date().getMonth() && year === String(new Date().getFullYear()) ? nowRef : undefined}>
-              <div className="cal-mt">{first.toLocaleDateString("en-GB", { month: "long" })}</div>
-              <div className="cal-days">
-                {["M", "T", "W", "T", "F", "S", "S"].map((d, i) => <span key={"h" + i} className="cal-h">{d}</span>)}
-                {Array.from({ length: lead }).map((_, i) => <span key={"b" + i} />)}
-                {Array.from({ length: dim }).map((_, i) => {
-                  const d = `${year}-${pad(m + 1)}-${pad(i + 1)}`, L = dayMap[d], ph = SG_PH[d], we = isWeekendStr(d);
-                  const cls = ["cal-d", we && "we", ph && "ph", L && (d < today ? "taken" : "plan"), d === today && "today", pick === d && "pick"].filter(Boolean).join(" ");
-                  return <button key={d} className={cls} style={L ? { "--lc": L[0].color } : undefined} onClick={() => { window.fx?.haptic(); setPick(pick === d ? null : d); }}>{i + 1}</button>;
-                })}
-              </div>
-            </div>
-          );
-        })}
-      </div>
-
       {upcoming.length > 0 && (<>
         <div className="section-label" style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>Coming up
           <button className="nav-btn" style={{ fontSize: 14, padding: 0, textTransform: "none", letterSpacing: 0, display: "inline-flex", alignItems: "center", gap: 5 }} onClick={() => addToCalendar(upcoming.map(leaveIcsEvent), "leave")}><CalPlus size={16} />Add all to Calendar</button></div>
@@ -1594,7 +1571,11 @@ function LeaveTracker({ onLogsChanged, initialTab, toast, addSignal }) {
               return (<>
                 <div className="section-label" style={{ marginTop: 4 }}>{yr} balance</div>
                 <div className="group">
-                  {leaves.map(l => {
+                  {(() => {
+                    // Used-up leave types sink to the bottom; everything else keeps its order
+                    const empty = l => { const x = leaveSplit(l); return (x.total > 0 || x.cf > 0 || l.id === "phil") && x.left <= 0; };
+                    return [...leaves.filter(l => !empty(l)), ...leaves.filter(empty)];
+                  })().map(l => {
                     const x = leaveSplit(l);
                     if (x.total <= 0 && l.id !== "phil") return row(l, r2(l.used), `${l.unit} used`, x.cf > 0 ? `${x.cfLeft} brought fwd left` : "Running total, no cap", null, false);
                     const curUsed = r2(x.total - x.curLeft);
@@ -1805,7 +1786,6 @@ function LeaveTracker({ onLogsChanged, initialTab, toast, addSignal }) {
             </div>
 
             {/* 6. confirm */}
-            <div style={{ flex: 1, minHeight: 0 }} />
             <ActionRow onCancel={() => setLogModal(null)} style={{ marginTop: 18 }}>
               <HaloPill label="Log Leave" disabled={!logAmt || !logDate} onConfirm={confirmLog} />
             </ActionRow>
