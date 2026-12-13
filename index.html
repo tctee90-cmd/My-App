@@ -526,16 +526,17 @@
     .act-row.float-act::before { content:''; position:absolute; left:50%; top:0; bottom:0; width:min(420px, 92vw); transform:translateX(-50%); z-index:-1; border-radius:36px;
       background:color-mix(in srgb, var(--bg) 70%, transparent); -webkit-backdrop-filter:blur(18px); backdrop-filter:blur(18px); }
     /* v22: while the keyboard is up, the app fits sheets and forms into the space above it */
-    body.kb-open .backdrop { inset:auto 0 auto 0; top:var(--vvt,0px); height:var(--vvh,100vh); }
-    body.kb-open .sheet { max-height:calc(var(--vvh,100vh) - 10px) !important; overscroll-behavior:contain; }
-    body.kb-open .sheet.fixed-sheet { height:calc(var(--vvh,100vh) - 10px) !important; padding-bottom:16px; }
+    /* while typing, sheets sit pinned at the top of the screen (they no longer ride up with the keyboard) */
+    body.kb-open .backdrop { align-items:flex-start; padding-top:calc(var(--vvt,0px) + max(var(--safe-top,0px), 12px) + 6px); }
+    body.kb-open .sheet { max-height:calc(var(--vvh,100vh) - max(var(--safe-top,0px), 12px) - 14px) !important; overscroll-behavior:contain; border-radius:22px; }
+    body.kb-open .sheet.fixed-sheet { height:calc(var(--vvh,100vh) - max(var(--safe-top,0px), 12px) - 14px) !important; padding-bottom:16px; }
     body.kb-open .sheet.fixed-sheet > div[style*="flex: 1"] { display:none; }
     body.kb-open .page-inner.form-page { position:fixed; left:0; right:0; top:var(--vvt,0px); height:var(--vvh,100vh); overflow-y:auto; overscroll-behavior:contain;
       padding-top:calc(var(--safe-top,0px) + 10px) !important; padding-bottom:90px !important; z-index:60; background:var(--bg); -webkit-overflow-scrolling:touch; }
     body.kb-open .act-row.float-act { bottom:auto; top:calc(var(--vvt,0px) + var(--vvh,100vh) - 76px); transition:none; z-index:70; }
     body:not(.kb-open) .act-row.float-act::before { display:none; }
     /* inside a sheet the blurred backdrop is the frame, so measure from its top */
-    body.kb-open .backdrop .act-row.float-act { top:calc(var(--vvh,100vh) - 76px); }
+    body.kb-open .backdrop .act-row.float-act { top:calc(var(--vvt,0px) + var(--vvh,100vh) - 76px); }
     body.kb-open .sheet.fixed-sheet { padding-bottom:96px !important; }
     /* To Do: warm sunset colours, so it doesn't look like Expense */
     /* To Do: white pearl glass */
@@ -965,9 +966,9 @@ function HaloPill({ label, doneLabel = "Done ✓", disabled, onConfirm }) {
 }
 
 // Cancel + confirm pill, side by side in the middle (same on every entry screen)
-const ActionRow = ({ onCancel, children, style, className }) => (
+const ActionRow = ({ onCancel, children, style, className, cancelLabel = "Cancel" }) => (
   <div className={"act-row" + (className ? " " + className : "")} style={style}>
-    <button className="act-cancel" onClick={() => { window.fx?.haptic(); onCancel(); }}>Cancel</button>
+    <button className="act-cancel" onClick={() => { window.fx?.haptic(); onCancel(); }}>{cancelLabel}</button>
     {children}
   </div>
 );
@@ -1114,9 +1115,8 @@ const BackBtn = ({ label = "Back", onClick }) => (
 const LEAVE_TYPES_DEFAULT = [
   { id: "annual", label: "Annual Leave", total: 28, used: 0, unit: "days", color: "#34C759" },
   { id: "sick", label: "Sick Leave", total: 14, used: 0, unit: "days", color: "#30B0C7" },
-  { id: "ccl", label: "CCL", total: 3, used: 0, unit: "days", color: "#AF52DE" },
+  { id: "ccl", label: "CCL/FCL", total: 3, used: 0, unit: "days", color: "#AF52DE" },
   { id: "birthday", label: "Birthday Leave", total: 1, used: 0, unit: "days", color: "#FF2D55" },
-  { id: "phil", label: "PHIL", total: 0, used: 0, unit: "days", color: "#5856D6" },
   { id: "timeoff", label: "Time Off", total: 0, used: 0, unit: "hours", color: "#FF9500" },
 ];
 // Old default colours → Apple system colours (only colours change, nothing else)
@@ -1256,42 +1256,34 @@ function nextDue(item) {
 const isSubmitOverdue = (l) => l.type !== "topup" && !l.submitted && (l.dateTo || l.date || "9999") < todayISO();
 const daysSince = (str) => Math.round((todayDate - parseDue(str)) / 86400000);
 
-// Yearly reset on 1 January. PHIL, Time Off and custom types are updated by hand.
-// On 1 January: Annual Leave carries this year's unused days forward for one more year (older brought-forward days expire).
-// MC, CCL, PHIL and Birthday Leave expire and start fresh.
-const YEARLY_RESET = { annual: 28, sick: 14, ccl: 3, birthday: 1, phil: 0 };
-const SLWMC_LIMIT = 3; // sick leave without MC, counted inside the 14 MC days
-function applyLeaveNewYear() {
+// New year: nothing changes by itself. The Leave page asks once for the new numbers (each person's entitlement differs).
+// Annual Leave carries last year's unused days forward for one more year (older brought-forward days expire).
+// Sick Leave, CCL/FCL and Birthday Leave start fresh with the numbers entered. Time Off is optional. Other types stay as they are.
+const YEARLY_RESET = { annual: 28, sick: 14, ccl: 3, birthday: 1 };
+const SETUP_IDS = ["annual", "sick", "ccl", "birthday", "timeoff"];
+const SLWMC_LIMIT = 3; // sick leave without MC, counted inside the sick leave days
+function leaveSetupNeeded() {
   try {
     const yr = new Date().getFullYear();
+    if (!localStorage.getItem("mytasks_leaves")) return { yr, first: true };
     const stored = Number(localStorage.getItem("mytasks_leave_year") || 0);
-    if (!stored) { localStorage.setItem("mytasks_leave_year", String(yr)); return false; }
-    if (stored >= yr) return false;
-    const raw = localStorage.getItem("mytasks_leaves");
-    if (raw) {
-      const leaves = JSON.parse(raw);
-      // Leave already planned for the new year moves across to the new year's balance
-      let logs = []; try { logs = JSON.parse(localStorage.getItem("mytasks_leave_logs") || "[]"); } catch { }
-      const ahead = {}; logs.filter(g => g.type !== "topup" && String(g.date || "") >= `${yr}-01-01`).forEach(g => { ahead[g.leaveId] = r2((ahead[g.leaveId] || 0) + Number(g.amt || 0)); });
-      let carried = 0, expired = 0;
-      const next = leaves.map(l => {
-        if (!(l.id in YEARLY_RESET)) return l;
-        const fut = ahead[l.id] || 0, old = { ...l, used: Math.max(0, r2(Number(l.used || 0) - fut)) };
-        if (l.id === "annual") { const x = leaveSplit(old); carried = x.curLeft; expired = x.cfLeft; return { ...l, cf: carried, total: YEARLY_RESET.annual, used: fut }; }
-        return { ...l, cf: 0, total: YEARLY_RESET[l.id], used: fut };
-      });
-      localStorage.setItem("mytasks_leaves", JSON.stringify(next));
-      localStorage.setItem("mytasks_leave_newyear_note", JSON.stringify({ year: yr, carried, expired }));
-    }
-    localStorage.setItem("mytasks_leave_year", String(yr));
-    return true;
-  } catch { return false; }
+    if (!stored) { localStorage.setItem("mytasks_leave_year", String(yr)); return null; }
+    return stored < yr ? { yr, first: false, from: stored } : null;
+  } catch { return null; }
 }
-applyLeaveNewYear();
+// Leave already planned for the new year, per leave type
+function leaveAhead(logs, yr) { const a = {}; (logs || []).filter(g => g.type !== "topup" && String(g.date || "") >= `${yr}-01-01`).forEach(g => { a[g.leaveId] = r2((a[g.leaveId] || 0) + Number(g.amt || 0)); }); return a; }
+// What last year's annual leave leaves behind: this year's unused days carry over, older brought-forward days expire
+function annualCarry(l, ahead) { if (!l) return { carried: 0, expired: 0 }; const x = leaveSplit({ ...l, used: Math.max(0, r2(Number(l.used || 0) - (ahead || 0))) }); return { carried: x.curLeft, expired: x.cfLeft }; }
 // One-time rename: "Sick Leave/ SLWOMC" or "MC / Sick Leave" → "Sick Leave" (the SLWOMC count shows next to it)
 (function renameSick() {
   try {
-    const fix = l => l && (l.id === "sick" || l.leaveId === "sick") && /SLWOMC|SLWMC|MC\s*\/\s*Sick/i.test(l.label || "") ? { ...l, label: "Sick Leave" } : l;
+    const fix = l => {
+      if (!l) return l;
+      if ((l.id === "sick" || l.leaveId === "sick") && /SLWOMC|SLWMC|MC\s*\/\s*Sick/i.test(l.label || "")) return { ...l, label: "Sick Leave" };
+      if ((l.id === "ccl" || l.leaveId === "ccl") && /^\s*CCL\s*$/i.test(l.label || "")) return { ...l, label: "CCL/FCL" };
+      return l;
+    };
     ["mytasks_leaves", "mytasks_leave_logs"].forEach(k => { const raw = localStorage.getItem(k); if (!raw) return; const a = JSON.parse(raw); const b = a.map(fix); if (JSON.stringify(a) !== JSON.stringify(b)) localStorage.setItem(k, JSON.stringify(b)); });
   } catch { }
 })();
@@ -1401,6 +1393,60 @@ function LeaveCalendar({ logs, onPlan, toast }) {
   );
 }
 
+// Asks once each new year (and on first use) for this person's leave numbers. Nothing changes until they confirm.
+function YearSetupSheet({ info, leaves, logs, onLater, onDone }) {
+  const by = id => leaves.find(l => l.id === id);
+  const ahead = leaveAhead(logs, info.yr);
+  const carry = info.first ? { carried: 0, expired: 0 } : annualCarry(by("annual"), ahead.annual);
+  const [v, setV] = useState(() => {
+    const o = {};
+    if (by("annual")) { o.annual = String(by("annual").total ?? 28); o.bf = String(carry.carried); }
+    ["sick", "ccl", "birthday"].forEach(id => { if (by(id)) o[id] = String(by(id).total ?? YEARLY_RESET[id]); });
+    if (by("timeoff")) o.timeoff = "";
+    return o;
+  });
+  const set = (k, x) => setV(p => ({ ...p, [k]: x.replace(/[^0-9.]/g, "") }));
+  const rows = [
+    by("annual") && { k: "annual", label: by("annual").label, unit: "days", color: by("annual").color },
+    by("annual") && { k: "bf", label: info.first ? "Brought forward" : `Brought forward from ${info.yr - 1}`, unit: "days", color: by("annual").color, sub: true },
+    by("sick") && { k: "sick", label: by("sick").label, unit: "days", color: by("sick").color, hint: `incl. ${SLWMC_LIMIT} SLWOMC` },
+    by("ccl") && { k: "ccl", label: by("ccl").label, unit: "days", color: by("ccl").color },
+    by("birthday") && { k: "birthday", label: by("birthday").label, unit: "days", color: by("birthday").color },
+    by("timeoff") && { k: "timeoff", label: by("timeoff").label, unit: "hours", color: by("timeoff").color, optional: true, ph: `Keep ${r2(leaveSplit(by("timeoff")).left)}` },
+  ].filter(Boolean);
+  const others = leaves.filter(l => !SETUP_IDS.includes(l.id)).map(l => l.label);
+  return (
+    <Sheet onClose={onLater}>
+      <div style={{ textAlign: "center", padding: "10px 8px 4px" }}>
+        <div style={{ fontSize: 34, lineHeight: 1 }}>{info.first ? "👋" : "🎉"}</div>
+        <div style={{ fontSize: 22, fontWeight: 700, marginTop: 8 }}>{info.first ? "Set up your leave" : `Welcome to ${info.yr}`}</div>
+        <div style={{ fontSize: 15, color: "var(--label2)", marginTop: 4 }}>{info.first ? "Enter your leave for this year." : `Enter your leave for ${info.yr}. Nothing changes until you confirm.`}</div>
+      </div>
+      <div className="group" style={{ marginTop: 14 }}>
+        {rows.map(r => (
+          <div key={r.k} className="row" style={{ "--inset": r.sub ? "34px" : "16px", padding: "10px 16px", paddingLeft: r.sub ? 34 : 16, gap: 10 }}>
+            {!r.sub && <span style={{ width: 9, height: 9, borderRadius: "50%", background: r.color, flexShrink: 0 }} />}
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontSize: r.sub ? 15 : 16, color: r.sub ? "var(--label2)" : "var(--label)" }}>{r.label}{r.optional && <span style={{ color: "var(--label3)", fontSize: 13 }}> · optional</span>}</div>
+              {r.hint && <div style={{ fontSize: 12.5, color: "var(--label3)" }}>{r.hint}</div>}
+            </div>
+            <input type="text" inputMode="decimal" className="field field-right tnum" style={{ width: 84, fontSize: 17, fontWeight: 600 }} value={v[r.k] ?? ""} placeholder={r.ph || "0"} onChange={e => set(r.k, e.target.value)} />
+            <span style={{ fontSize: 14, color: "var(--label2)", width: 40 }}>{r.unit}</span>
+          </div>
+        ))}
+      </div>
+      <div className="section-footer">
+        {!info.first && carry.expired > 0 ? `${carry.expired} older brought-forward days expire. ` : ""}
+        {!info.first ? `Brought forward = your unused ${info.yr - 1} ${by("annual")?.label || "annual leave"}. ` : ""}
+        Leave blank Time Off to keep it as it is.{others.length ? ` ${others.join(", ")} ${others.length > 1 ? "stay as they are" : "stays as it is"}.` : ""} You can change any of these later.
+      </div>
+      <ActionRow onCancel={onLater} cancelLabel="Later" style={{ marginTop: 14 }}>
+        <HaloPill label={info.first ? "Save" : `Start ${info.yr}`} doneLabel="Done ✓" onConfirm={() => onDone(v)} />
+      </ActionRow>
+    </Sheet>
+  );
+}
+
 function LeaveTracker({ onLogsChanged, initialTab, toast, addSignal }) {
   const [leaves, setLeavesRaw] = useState(() => {
     try {
@@ -1409,7 +1455,8 @@ function LeaveTracker({ onLogsChanged, initialTab, toast, addSignal }) {
       const saved = JSON.parse(s).map(l => ({ ...l, color: remapColor(l.color) }));
       // Add any new built-in leave type the user doesn't have yet, then keep the default order
       const savedIds = new Set(saved.map(l => l.id));
-      const missing = LEAVE_TYPES_DEFAULT.filter(d => !savedIds.has(d.id));
+      let removed = []; try { removed = JSON.parse(localStorage.getItem("mytasks_leave_removed") || "[]"); } catch { }
+      const missing = LEAVE_TYPES_DEFAULT.filter(d => !savedIds.has(d.id) && !removed.includes(d.id));
       const merged = [...saved, ...missing];
       const order = LEAVE_TYPES_DEFAULT.map(d => d.id);
       return [...merged].sort((a, b) => {
@@ -1453,6 +1500,27 @@ function LeaveTracker({ onLogsChanged, initialTab, toast, addSignal }) {
   const [newUnit, setNewUnit] = useState("days");
   const [newColor, setNewColor] = useState("#34C759");
 
+  const [setup, setSetup] = useState(() => leaveSetupNeeded());
+  const applySetup = (v) => {
+    const yr = setup.yr, ahead = leaveAhead(logs, yr), num = x => Math.max(0, parseFloat(x) || 0);
+    const next = leaves.map(l => {
+      if (l.id === "annual" && v.annual !== undefined) return { ...l, cf: num(v.bf), total: num(v.annual), used: ahead.annual || 0 };
+      if (["sick", "ccl", "birthday"].includes(l.id) && v[l.id] !== undefined) return { ...l, cf: 0, total: num(v[l.id]), used: ahead[l.id] || 0 };
+      if (l.id === "timeoff" && v.timeoff !== undefined && String(v.timeoff).trim() !== "") return { ...l, cf: 0, total: num(v.timeoff), used: ahead.timeoff || 0 };
+      return l;
+    });
+    setLeaves(next);
+    try { localStorage.setItem("mytasks_leave_year", String(yr)); } catch { }
+    const lab = id => (leaves.find(l => l.id === id) || {}).label;
+    const parts = [];
+    if (v.annual !== undefined) parts.push(`${lab("annual")} ${num(v.annual)}${num(v.bf) ? ` + ${num(v.bf)} brought forward` : ""}`);
+    ["sick", "ccl", "birthday"].forEach(id => { if (v[id] !== undefined) parts.push(`${lab(id)} ${num(v[id])}`); });
+    if (v.timeoff !== undefined && String(v.timeoff).trim() !== "") parts.push(`${lab("timeoff")} ${num(v.timeoff)} hrs`);
+    const note = { year: yr, text: parts.join(" · ") + "." };
+    try { localStorage.setItem("mytasks_leave_newyear_note", JSON.stringify(note)); } catch { }
+    setYearNote(note); setSetup(null);
+    window.fx?.burst && window.fx.burst();
+  };
   const setLeaves = (v) => setLeavesRaw(p => { const n = typeof v === "function" ? v(p) : v; try { localStorage.setItem("mytasks_leaves", JSON.stringify(n)); } catch { } return n; });
   const setLogs = (v) => setLogsRaw(p => { const n = typeof v === "function" ? v(p) : v; try { localStorage.setItem("mytasks_leave_logs", JSON.stringify(n)); } catch { } return n; });
 
@@ -1526,9 +1594,11 @@ function LeaveTracker({ onLogsChanged, initialTab, toast, addSignal }) {
     // blank number boxes keep their current value
     const out = { ...e };
     ["cf", "total", "used"].forEach(f => { const d = out["_" + f]; if (d !== undefined && d !== "" && !isNaN(parseFloat(d))) out[f] = parseFloat(d); delete out["_" + f]; });
+    delete out._confirmDel;
     setLeaves(p => p.map(l => l.id === out.id ? out : l)); setEditModal(null);
   };
   const deleteLeave = (id) => {
+    try { const r = JSON.parse(localStorage.getItem("mytasks_leave_removed") || "[]"); if (!r.includes(id)) localStorage.setItem("mytasks_leave_removed", JSON.stringify([...r, id])); } catch { }
     setLeaves(p => p.filter(l => l.id !== id));
     setLogs(p => p.filter(l => l.leaveId !== id));
     setEditModal(null);
@@ -1580,8 +1650,8 @@ function LeaveTracker({ onLogsChanged, initialTab, toast, addSignal }) {
               <div className="group" style={{ padding: "12px 14px", marginBottom: 10, display: "flex", gap: 12, alignItems: "center", flexShrink: 0 }}>
                 <div className="icon-sq" style={{ background: "var(--green)", fontSize: 16 }}>🎉</div>
                 <div style={{ flex: 1, minWidth: 0, fontSize: 14, color: "var(--label2)", lineHeight: 1.35 }}>
-                  <div style={{ fontSize: 16, fontWeight: 600, color: "var(--label)" }}>Leave reset for {yearNote.year}</div>
-                  Annual Leave 28 days{yearNote.carried ? ` + ${yearNote.carried} brought forward` : ""}{yearNote.expired ? ` (${yearNote.expired} older days expired)` : ""}. Sick Leave 14 (incl. 3 SLWOMC), CCL 3, Birthday 1, PHIL 0. Time Off unchanged.
+                  <div style={{ fontSize: 16, fontWeight: 600, color: "var(--label)" }}>Leave set for {yearNote.year}</div>
+                  {yearNote.text || `Annual Leave${yearNote.carried ? ` + ${yearNote.carried} brought forward` : ""}.`}
                 </div>
                 <button className="nav-btn bold" onClick={() => { try { localStorage.removeItem("mytasks_leave_newyear_note"); } catch { } setYearNote(null); }}>OK</button>
               </div>
@@ -1754,7 +1824,7 @@ function LeaveTracker({ onLogsChanged, initialTab, toast, addSignal }) {
               </div>
             )}
             {(l.id === "phil" || l.id === "timeoff") && <ManualSet key={l.id + l.used + l.total} l={l} onSave={patch => { setLeaves(p => p.map(z => z.id === l.id ? { ...z, ...patch } : z)); toast?.(`${l.label} updated`); }} />}
-            {!x.uncapped && <div className="section-footer">{x.cf > 0 ? "Leave you log comes out of brought-forward days first." : "No brought-forward days. Add them with Edit."}{l.id === "annual" ? " On 1 January, unused days carry forward for one year." : l.id in YEARLY_RESET ? ` Unused days expire on 1 January, then reset to ${YEARLY_RESET[l.id]}.` : ""}</div>}
+            {!x.uncapped && <div className="section-footer">{x.cf > 0 ? "Leave you log comes out of brought-forward days first." : "No brought-forward days. Add them with Edit."}{l.id === "annual" ? " On 1 January, unused days carry forward for one year." : l.id in YEARLY_RESET ? " Unused days expire on 1 January; you set the new number then." : ""}</div>}
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginTop: 20 }}>
               <button className="btn-filled" style={{ background: l.color, boxShadow: `0 10px 22px -10px ${l.color}` }} onClick={() => openLog(l, "use")}>Log Leave</button>
               <button className="btn-gray" onClick={() => openLog(l, "topup")}>Top Up</button>
@@ -1875,6 +1945,9 @@ function LeaveTracker({ onLogsChanged, initialTab, toast, addSignal }) {
         );
       })()}
 
+      {/* ── NEW YEAR / FIRST-TIME SETUP ── */}
+      {setup && leaveTab === "balance" && <YearSetupSheet info={setup} leaves={leaves} logs={logs} onLater={() => setSetup(null)} onDone={applySetup} />}
+
       {/* ── EDIT LEAVE TYPE SHEET ── */}
       {editModal && (
         <Sheet onClose={() => setEditModal(null)}>
@@ -1894,7 +1967,7 @@ function LeaveTracker({ onLogsChanged, initialTab, toast, addSignal }) {
           <div className="section-label">Colour</div>
           <div className="group"><ColorPicker value={editModal.color} onChange={col => setEditModal(p => ({ ...p, color: col }))} /></div>
           <div className="group" style={{ marginTop: 24 }}>
-            <button className="row" style={{ justifyContent: "center", color: "var(--red)" }} onClick={() => deleteLeave(editModal.id)}>Delete Leave Type</button>
+            <button className="row" style={{ justifyContent: "center", color: "var(--red)", fontWeight: editModal._confirmDel ? 700 : 400 }} onClick={() => { if (editModal._confirmDel) deleteLeave(editModal.id); else { window.fx?.haptic("heavy"); setEditModal(p => ({ ...p, _confirmDel: true })); } }}>{editModal._confirmDel ? `Tap again to delete ${editModal.label}` : "Delete Leave Type"}</button>
           </div>
           <div className="section-footer">Deleting also removes its history.</div>
         </Sheet>
@@ -1967,7 +2040,14 @@ function LeaveTracker({ onLogsChanged, initialTab, toast, addSignal }) {
     root.style.setProperty("--vvh", vv.height + "px");
     root.style.setProperty("--vvt", vv.offsetTop + "px");
     const open = window.innerHeight - vv.height > 80; // keyboard size only, ignoring iOS's own page slide
+    // Slide an open sheet smoothly to its new spot (top while typing, bottom after) instead of jumping
+    const sh = open !== wasOpen && document.querySelector(".backdrop > .sheet");
+    const before = sh ? sh.getBoundingClientRect().top : 0;
     document.body && document.body.classList.toggle("kb-open", open);
+    if (sh) {
+      const d = before - sh.getBoundingClientRect().top;
+      if (Math.abs(d) > 2) { sh.style.transition = "none"; sh.style.transform = `translateY(${d}px)`; void sh.offsetHeight; sh.style.transition = "transform .32s cubic-bezier(.2,.9,.25,1)"; sh.style.transform = ""; setTimeout(() => { sh.style.transition = ""; }, 340); }
+    }
     // Tell the Expense page where the keyboard starts, so its Cancel / Save can float above it
     try {
       const fr = document.querySelector('iframe[title="Expense Tracker"]'), doc = fr && fr.contentDocument;
@@ -1997,7 +2077,7 @@ function App() {
   useEffect(() => {
     refreshUnsubmittedLeave();
     // If the app stays open across 1 January, apply the yearly reset when it comes back
-    const onVis = () => { if (document.visibilityState === "visible" && applyLeaveNewYear()) setLeaveKey(k => k + 1); };
+    const onVis = () => { if (document.visibilityState === "visible" && leaveSetupNeeded()) setLeaveKey(k => k + 1); };
     document.addEventListener("visibilitychange", onVis);
     return () => document.removeEventListener("visibilitychange", onVis);
   }, []);
