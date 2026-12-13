@@ -1501,6 +1501,7 @@ function LeaveTracker({ onLogsChanged, initialTab, toast, addSignal }) {
   const [newColor, setNewColor] = useState("#34C759");
 
   const [setup, setSetup] = useState(() => leaveSetupNeeded());
+  const [delAsk, setDelAsk] = useState(null);
   const applySetup = (v) => {
     const yr = setup.yr, ahead = leaveAhead(logs, yr), num = x => Math.max(0, parseFloat(x) || 0);
     const next = leaves.map(l => {
@@ -1829,7 +1830,11 @@ function LeaveTracker({ onLogsChanged, initialTab, toast, addSignal }) {
               <button className="btn-filled" style={{ background: l.color, boxShadow: `0 10px 22px -10px ${l.color}` }} onClick={() => openLog(l, "use")}>Log Leave</button>
               <button className="btn-gray" onClick={() => openLog(l, "topup")}>Top Up</button>
             </div>
-            <button className="btn-gray" style={{ width: "100%", marginTop: 10, color: "var(--label)" }} onClick={() => setEditModal({ ...l, cf: l.cf || 0 })}>Edit</button>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginTop: 10 }}>
+              <button className="btn-gray" style={{ color: "var(--label)" }} onClick={() => setEditModal({ ...l, cf: l.cf || 0 })}>Edit</button>
+              <button className="btn-gray" style={{ color: "var(--red)", fontWeight: delAsk === l.id ? 700 : 600 }} onClick={() => { if (delAsk === l.id) { setDelAsk(null); setLeaveSheet(null); deleteLeave(l.id); toast?.(`${l.label} deleted`); } else { window.fx?.haptic("heavy"); setDelAsk(l.id); } }}>{delAsk === l.id ? "Tap again to delete" : "Delete"}</button>
+            </div>
+            {delAsk === l.id && <div className="section-footer" style={{ textAlign: "center" }}>This removes {l.label} and its history.</div>}
           </Sheet>
         );
       })()}
@@ -1939,6 +1944,10 @@ function LeaveTracker({ onLogsChanged, initialTab, toast, addSignal }) {
                   <button className="capsule" disabled={!Object.values(adjDraft).some(v => v !== "")} onClick={saveAdj}
                     style={{ background: Object.values(adjDraft).some(v => v !== "") ? "var(--blue)" : "var(--fill)", color: Object.values(adjDraft).some(v => v !== "") ? "#fff" : "var(--label3)", padding: "7px 16px", fontSize: 15 }}>Save</button>
                 </div>
+                <button className="row" style={{ justifyContent: "center", color: "var(--red)", fontWeight: delAsk === cur.id ? 700 : 500, fontSize: 15 }}
+                  onClick={() => { if (delAsk === cur.id) { const lb = cur.label; setDelAsk(null); setLogModal(null); deleteLeave(cur.id); toast?.(`${lb} deleted`); } else { window.fx?.haptic("heavy"); setDelAsk(cur.id); } }}>
+                  {delAsk === cur.id ? `Tap again to delete ${cur.label} and its history` : `Delete ${cur.label}`}
+                </button>
               </>)}
             </div>
           </Sheet>
