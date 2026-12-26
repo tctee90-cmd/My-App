@@ -271,6 +271,29 @@
     .plus-btn { width:54px; height:54px; border-radius:50%; border:none; display:flex; align-items:center; justify-content:center; padding:0;
       transition:transform .35s cubic-bezier(.3,1.5,.5,1), background .4s, box-shadow .4s; }
     .plus-btn:active { transform:scale(.88) !important; }
+    .plus-btn { -webkit-touch-callout:none; -webkit-user-select:none; user-select:none; touch-action:manipulation; }
+    .hold-ring { position:absolute; width:64px; height:64px; left:50%; top:50%; margin:-32px 0 0 -32px; pointer-events:none; z-index:3; opacity:0; transform:rotate(-90deg); }
+    .hold-ring circle { fill:none; stroke:var(--label); stroke-width:3.2; stroke-linecap:round; stroke-dasharray:182.2; stroke-dashoffset:182.2; }
+    body.plus-holding .hold-ring { animation:hold-show .2s .3s forwards; }
+    body.plus-holding .hold-ring circle { animation:hold-fill 3s linear forwards; }
+    @keyframes hold-show { to { opacity:1; } }
+    @keyframes hold-fill { to { stroke-dashoffset:0; } }
+    /* Benefits */
+    .hero.lg.ben { --c1:#FF3B6F; --c2:#B04CFF; --l1:rgba(255,140,190,.5); --l2:rgba(200,70,220,.72); }
+    .ben-grid { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:12px; }
+    .ben-card { text-align:left; border:none; background:var(--card); box-shadow:var(--shadow); border-radius:18px; padding:11px 13px 10px; color:var(--label); display:flex; flex-direction:column; gap:3px; min-height:96px; transition:transform .2s; }
+    .ben-card:active { transform:scale(.97); }
+    .ben-card .bn { font-size:14px; font-weight:600; color:var(--label2); line-height:1.15; min-height:32px; }
+    .ben-card .bn small { display:block; font-size:11.5px; font-weight:500; color:var(--label3); }
+    .ben-card .bb { font-family:var(--round); font-size:20px; font-weight:700; letter-spacing:-.3px; font-variant-numeric:tabular-nums; }
+    .ben-card .bbar { height:5px; border-radius:3px; background:var(--fill); overflow:hidden; margin-top:2px; }
+    .ben-card .bbar i { display:block; height:100%; border-radius:3px; background:linear-gradient(90deg,#FF3B6F,#B04CFF); transition:width .6s; }
+    .ben-card .bb.over { color:var(--orange); }
+    .ben-card .bs { font-size:11.5px; color:var(--label3); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .ben-in { width:92px !important; flex:none; background:var(--fill); border-radius:9px; padding:6px 8px !important; font-size:16px !important; }
+    .ben-unit { font-size:13px; color:var(--label3); }
+    .ben-hd { padding:6px 16px 0 !important; gap:8px; font-size:12px; color:var(--label3); font-weight:600; }
+    .ben-hd span:not(:first-child) { width:92px; text-align:right; }
     .plus-ic { display:flex; animation:plus-morph .5s cubic-bezier(.3,1.5,.5,1); }
     @keyframes plus-morph { from{transform:rotate(-90deg) scale(.4);opacity:0} to{transform:none;opacity:1} }
 
@@ -1120,6 +1143,7 @@ const LEAVE_TYPES_DEFAULT = [
   { id: "sick", label: "Sick Leave", total: 14, used: 0, unit: "days", color: "#30B0C7" },
   { id: "ccl", label: "CCL/FCL", total: 3, used: 0, unit: "days", color: "#AF52DE" },
   { id: "birthday", label: "Birthday Leave", total: 1, used: 0, unit: "days", color: "#FF2D55" },
+  { id: "hl", label: "HL", total: 60, used: 0, unit: "days", color: "#64D2FF" },
   { id: "timeoff", label: "Time Off", total: 0, used: 0, unit: "hours", color: "#FF9500" },
 ];
 // Old default colours → Apple system colours (only colours change, nothing else)
@@ -1262,8 +1286,11 @@ const daysSince = (str) => Math.round((todayDate - parseDue(str)) / 86400000);
 // New year: nothing changes by itself. The Leave page asks once for the new numbers (each person's entitlement differs).
 // Annual Leave carries last year's unused days forward for one more year (older brought-forward days expire).
 // Sick Leave, CCL/FCL and Birthday Leave start fresh with the numbers entered. Time Off is optional. Other types stay as they are.
-const YEARLY_RESET = { annual: 28, sick: 14, ccl: 3, birthday: 1 };
-const SETUP_IDS = ["annual", "sick", "ccl", "birthday", "timeoff"];
+const YEARLY_RESET = { annual: 28, sick: 14, ccl: 3, birthday: 1, hl: 60 };
+const SETUP_IDS = ["annual", "sick", "ccl", "birthday", "hl", "timeoff"];
+// HL may be the built-in one or one the person created themselves
+const isHL = l => l && (l.id === "hl" || /^\s*(HL|hospitali[sz]ation)\b/i.test(l.label || ""));
+const isZeroLeave = l => !(Number(l.total) > 0) && !(Number(l.cf) > 0) && !(Number(l.used) > 0);
 const SLWMC_LIMIT = 3; // sick leave without MC, counted inside the sick leave days
 function leaveSetupNeeded() {
   try {
@@ -1398,14 +1425,18 @@ function LeaveCalendar({ logs, onPlan, toast }) {
 
 // Asks once each new year (and on first use) for this person's leave numbers. Nothing changes until they confirm.
 function YearSetupSheet({ info, leaves, logs, onLater, onDone }) {
-  const by = id => leaves.find(l => l.id === id);
+  const hlL = leaves.find(isHL);
+  const by = id => id === "hl" ? hlL : leaves.find(l => l.id === id);
   const ahead = leaveAhead(logs, info.yr);
   const carry = info.first ? { carried: 0, expired: 0 } : annualCarry(by("annual"), ahead.annual);
+  // Optional rows: Time Off and leave types the person created. Ones at zero stay zero and are not shown.
+  const optional = leaves.filter(l => !SETUP_IDS.includes(l.id) && !isHL(l) && !isZeroLeave(l));
   const [v, setV] = useState(() => {
     const o = {};
     if (by("annual")) { o.annual = String(by("annual").total ?? 28); o.bf = String(carry.carried); }
-    ["sick", "ccl", "birthday"].forEach(id => { if (by(id)) o[id] = String(by(id).total ?? YEARLY_RESET[id]); });
-    if (by("timeoff")) o.timeoff = "";
+    ["sick", "ccl", "birthday", "hl"].forEach(id => { if (by(id)) o[id] = String(Number(by(id).total) > 0 ? by(id).total : YEARLY_RESET[id]); });
+    if (by("timeoff") && !isZeroLeave(by("timeoff"))) o.timeoff = "";
+    optional.forEach(l => { o["x_" + l.id] = ""; });
     return o;
   });
   const set = (k, x) => setV(p => ({ ...p, [k]: x.replace(/[^0-9.]/g, "") }));
@@ -1415,9 +1446,11 @@ function YearSetupSheet({ info, leaves, logs, onLater, onDone }) {
     by("sick") && { k: "sick", label: by("sick").label, unit: "days", color: by("sick").color, hint: `incl. ${SLWMC_LIMIT} SLWOMC` },
     by("ccl") && { k: "ccl", label: by("ccl").label, unit: "days", color: by("ccl").color },
     by("birthday") && { k: "birthday", label: by("birthday").label, unit: "days", color: by("birthday").color },
-    by("timeoff") && { k: "timeoff", label: by("timeoff").label, unit: "hours", color: by("timeoff").color, optional: true, ph: `Keep ${r2(leaveSplit(by("timeoff")).left)}` },
+    hlL && { k: "hl", label: hlL.label, unit: "days", color: hlL.color },
+    by("timeoff") && !isZeroLeave(by("timeoff")) && { k: "timeoff", label: by("timeoff").label, unit: "hours", color: by("timeoff").color, optional: true, ph: `Keep ${r2(leaveSplit(by("timeoff")).left)}` },
+    ...optional.map(l => ({ k: "x_" + l.id, label: l.label, unit: l.unit || "days", color: l.color, optional: true, ph: `Keep ${r2(leaveSplit(l).left)}` })),
   ].filter(Boolean);
-  const others = leaves.filter(l => !SETUP_IDS.includes(l.id)).map(l => l.label);
+  const others = optional.map(l => l.label);
   return (
     <Sheet onClose={onLater}>
       <div style={{ textAlign: "center", padding: "10px 8px 4px" }}>
@@ -1441,11 +1474,227 @@ function YearSetupSheet({ info, leaves, logs, onLater, onDone }) {
       <div className="section-footer">
         {!info.first && carry.expired > 0 ? `${carry.expired} older brought-forward days expire. ` : ""}
         {!info.first ? `Brought forward = your unused ${info.yr - 1} ${by("annual")?.label || "annual leave"}. ` : ""}
-        Leave blank Time Off to keep it as it is.{others.length ? ` ${others.join(", ")} ${others.length > 1 ? "stay as they are" : "stays as it is"}.` : ""} You can change any of these later.
+        {(() => { const opt = [...(by("timeoff") && !isZeroLeave(by("timeoff")) ? [by("timeoff").label] : []), ...others]; return opt.length ? `Optional (${opt.join(", ")}): type a number to start fresh for ${info.yr}, or leave blank to keep as it is. ` : ""; })()}Leave at zero stays zero. You can change any of these later.
       </div>
       <ActionRow onCancel={onLater} cancelLabel="Later" style={{ marginTop: 14 }}>
         <HaloPill label={info.first ? "Save" : `Start ${info.yr}`} doneLabel="Done ✓" onConfirm={() => onDone(v)} />
       </ActionRow>
+    </Sheet>
+  );
+}
+
+
+// ── BENEFITS ───────────────────────────────────────────────
+// Fixed benefit types (as in the company portal). Each year starts fresh with that year's entitlement.
+const BENEFITS = [
+  { key: "emp_dental", who: "emp", name: "Dental", unit: "SGD" },
+  { key: "emp_hosp", who: "emp", name: "Hospitalisation", unit: "SGD" },
+  { key: "fam_op", who: "both", name: "Outpatient", sub: "Employee + Family", unit: "SGD" },
+  { key: "emp_op", who: "emp", name: "Outpatient", sub: "Employee Only", unit: "SGD" },
+  { key: "emp_spec", who: "emp", name: "Specialist", unit: "SGD" },
+  { key: "emp_ward", who: "emp", name: "Ward", sub: "Ward Class A", unit: "Days" },
+  { key: "dep_hosp", who: "dep", name: "Hospitalisation", unit: "SGD" },
+  { key: "dep_spec", who: "dep", name: "Specialist", unit: "SGD" },
+  { key: "dep_ward", who: "dep", name: "Ward", sub: "Ward Class A", unit: "Days" },
+];
+const BEN_KEY = "mytasks_benefits";
+const BEN_ORDER = { emp: ["emp_dental", "emp_hosp", "fam_op", "emp_op", "emp_spec", "emp_ward"], dep: ["dep_hosp", "fam_op", "dep_spec", "dep_ward"] };
+const benFor = who => BEN_ORDER[who].map(k => BENEFITS.find(b => b.key === k));
+const benLabel = b => b.name + (b.sub ? ` (${b.sub})` : "");
+const benAmt = (n, unit) => unit === "Days" ? `${r2(n)} day${Math.abs(r2(n)) === 1 ? "" : "s"}` : "S$" + Number(n || 0).toLocaleString("en-SG", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+function loadBenefits() { try { const d = JSON.parse(localStorage.getItem(BEN_KEY) || "null"); if (d && d.ent) return { ent: d.ent, claims: d.claims || [] }; } catch { } return { ent: {}, claims: [] }; }
+
+function BenefitsPage({ toast, addSignal }) {
+  const yr = String(new Date().getFullYear());
+  const [data, setDataRaw] = useState(loadBenefits);
+  const setData = fn => setDataRaw(prev => { const next = typeof fn === "function" ? fn(prev) : fn; try { localStorage.setItem(BEN_KEY, JSON.stringify(next)); } catch { } return next; });
+  const [who, setWho] = useState(() => { try { return localStorage.getItem("mytasks_benefit_who") || "emp"; } catch { return "emp"; } });
+  const pickWho = w => { window.fx?.haptic(); setWho(w); try { localStorage.setItem("mytasks_benefit_who", w); } catch { } };
+  const years = Object.keys(data.ent).sort();
+  const needSetup = !data.ent[yr];
+  const first = years.length === 0;
+  const [setupOpen, setSetupOpen] = useState(needSetup);
+  const [sheet, setSheet] = useState(null); // benefit key for the claim sheet
+  const first_ = useRef(true);
+  useEffect(() => { if (first_.current) { first_.current = false; return; } if (needSetup) setSetupOpen(true); else setSheet(benFor(who)[0].key); }, [addSignal]);
+
+  const ent = data.ent[yr] || {};
+  const used = key => r2(data.claims.filter(c => c.key === key && String(c.date || "").startsWith(yr)).reduce((a, c) => a + Number(c.amount || 0), 0));
+  const bal = key => r2((Number(ent[key]) || 0) - used(key));
+  const list = benFor(who);
+  const sgd = list.filter(b => b.unit === "SGD");
+  const totEnt = sgd.reduce((a, b) => a + (Number(ent[b.key]) || 0), 0), totUsed = sgd.reduce((a, b) => a + used(b.key), 0);
+  const pct = totEnt > 0 ? Math.round(totUsed / totEnt * 100) : 0;
+  const ward = list.find(b => b.unit === "Days");
+  const nClaims = data.claims.filter(c => !c.opening && String(c.date || "").startsWith(yr) && list.some(b => b.key === c.key)).length;
+
+  const saveSetup = (vals, balNow) => {
+    setData(prev => {
+      const e = { ...prev.ent, [yr]: {} };
+      BENEFITS.forEach(b => { e[yr][b.key] = Math.max(0, parseFloat(vals[b.key]) || 0); });
+      let claims = prev.claims;
+      if (balNow) BENEFITS.forEach(b => {
+        const bn = String(balNow[b.key] ?? "").trim(); if (bn === "") return;
+        const usedBefore = r2(e[yr][b.key] - Math.max(0, parseFloat(bn) || 0));
+        if (usedBefore > 0) claims = [{ id: Date.now() + Math.random(), key: b.key, who: b.who === "dep" ? "dep" : "emp", amount: usedBefore, date: todayISO(), note: "Used before tracking", opening: true }, ...claims];
+      });
+      return { ent: e, claims };
+    });
+    setSetupOpen(false); window.fx?.burst && window.fx.burst();
+    toast?.(first ? "Benefits set up" : `Benefits set for ${yr}`);
+  };
+
+  return (
+    <div className="page fit">
+      <NavHeader title="Benefits" />
+      <div className="page-inner">
+        <LiquidCard variant="ben" kicker={`${who === "emp" ? "Employee" : "Dependent"} · ${yr}`}
+          big={needSetup ? "Set up" : benAmt(sgd.reduce((a, b) => a + Math.max(0, bal(b.key)), 0), "SGD")} sub={needSetup ? "Tap + to enter this year's entitlement" : `left to claim · ${benAmt(totUsed, "SGD")} claimed`}
+          ringPct={pct} ringText={`${pct}%`} ringSub="used" fill={totEnt > 0 ? 100 - pct : 0} onRing={() => needSetup && setSetupOpen(true)}
+          caps={<>{ward && <span className="lg-cap"><b>{r2(bal(ward.key))}</b> ward days</span>}<span className="lg-cap"><b>{nClaims}</b> claim{nClaims === 1 ? "" : "s"}</span></>} />
+
+        <div className="wp-seg">
+          {[["emp", "Employee", "var(--pink)"], ["dep", "Dependent", "var(--purple)"]].map(([k, l, c]) => (
+            <button key={k} className={who === k ? "on" : ""} onClick={() => who !== k && pickWho(k)} style={who === k ? { "--c": c } : undefined}>
+              <span className="dot" style={{ background: who === k ? c : "var(--fill)", color: who === k ? "#fff" : "var(--label2)" }}>
+                {k === "emp" ? <svg width="15" height="15" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="8" r="4" stroke="currentColor" strokeWidth="2.2" /><path d="M4.5 20c1.2-3.6 4.2-5.5 7.5-5.5s6.3 1.9 7.5 5.5" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" /></svg>
+                  : <svg width="16" height="16" viewBox="0 0 24 24" fill="none"><circle cx="8" cy="8.5" r="3" stroke="currentColor" strokeWidth="2" /><circle cx="16.5" cy="9.5" r="2.5" stroke="currentColor" strokeWidth="2" /><path d="M2.5 19c.9-3 3-4.6 5.5-4.6s4.6 1.6 5.5 4.6M14 15c.8-.4 1.6-.6 2.5-.6 2.1 0 3.8 1.4 4.5 4" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></svg>}
+              </span>
+              {l}<b>{benFor(k).length}</b>
+            </button>
+          ))}
+        </div>
+
+        <div className="ben-grid">
+          {list.map(b => {
+            const e = Number(ent[b.key]) || 0, u = used(b.key), left = r2(e - u), p = e > 0 ? Math.min(100, u / e * 100) : 0;
+            return (
+              <button key={b.key} className="ben-card" onClick={() => { window.fx?.haptic(); needSetup ? setSetupOpen(true) : setSheet(b.key); }}>
+                <div className="bn">{b.name}{b.sub && <small>{b.sub}</small>}</div>
+                <div className={"bb" + (left < 0 ? " over" : "")}>{needSetup ? "—" : left < 0 ? benAmt(-left, b.unit) + " over" : benAmt(left, b.unit)}</div>
+                <div className="bbar"><i style={{ width: `${100 - p}%` }} /></div>
+                <div className="bs">{needSetup ? "Not set" : e > 0 ? `left of ${benAmt(e, b.unit)}` : "No entitlement"}</div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {setupOpen && <BenefitSetupSheet first={first} yr={yr} prevEnt={years.length ? data.ent[years[years.length - 1]] : {}} onLater={() => setSetupOpen(false)} onDone={saveSetup} />}
+      {sheet && <BenefitClaimSheet key={sheet} who={who} initialKey={sheet} ent={ent} yr={yr} claims={data.claims} used={used}
+        onClose={() => setSheet(null)}
+        onAdd={(c) => { setData(p => ({ ...p, claims: [{ id: Date.now(), ...c }, ...p.claims] })); toast?.(`Claim logged · ${benAmt(c.amount, BENEFITS.find(b => b.key === c.key).unit)}`); setSheet(null); }}
+        onDelete={(id) => setData(p => ({ ...p, claims: p.claims.filter(c => c.id !== id) }))}
+        onEnt={(key, v) => setData(p => ({ ...p, ent: { ...p.ent, [yr]: { ...(p.ent[yr] || {}), [key]: Math.max(0, parseFloat(v) || 0) } } }))} />}
+    </div>
+  );
+}
+
+// First use: entitlement + balance now. New year: entitlement only (filled in from last year).
+function BenefitSetupSheet({ first, yr, prevEnt, onLater, onDone }) {
+  const [v, setV] = useState(() => { const o = {}; BENEFITS.forEach(b => { o[b.key] = prevEnt && prevEnt[b.key] !== undefined ? String(prevEnt[b.key]) : ""; }); return o; });
+  const [bn, setBn] = useState(() => { const o = {}; BENEFITS.forEach(b => { o[b.key] = ""; }); return o; });
+  const clean = x => x.replace(/[^0-9.]/g, "");
+  const groups = [["emp", "Employee"], ["dep", "Dependent"]];
+  return (
+    <Sheet onClose={onLater}>
+      <div style={{ textAlign: "center", padding: "10px 8px 4px" }}>
+        <div style={{ fontSize: 34, lineHeight: 1 }}>{first ? "🩺" : "🎉"}</div>
+        <div style={{ fontSize: 22, fontWeight: 700, marginTop: 8 }}>{first ? "Set up your benefits" : `Benefits for ${yr}`}</div>
+        <div style={{ fontSize: 15, color: "var(--label2)", marginTop: 4 }}>{first ? "Enter each benefit's yearly entitlement, and the balance you have now." : `Enter this year's entitlements. Every benefit starts fresh for ${yr}.`}</div>
+      </div>
+      {groups.map(([g, gl]) => (
+        <div key={g}>
+          <div className="section-label">{gl}</div>
+          <div className="group">
+            {first && <div className="row ben-hd"><span style={{ flex: 1 }} /><span>Yearly</span><span>Balance now</span></div>}
+            {BENEFITS.filter(b => g === "emp" ? b.who !== "dep" : b.who === "dep").map(b => (
+              <div key={b.key} className="row" style={{ "--inset": "16px", padding: "8px 16px", gap: 8 }}>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontSize: 15.5 }}>{b.name}</div>
+                  {b.sub && <div style={{ fontSize: 12, color: "var(--label3)" }}>{b.sub}</div>}
+                </div>
+                <span className="ben-unit">{b.unit === "Days" ? "days" : "S$"}</span>
+                <input type="text" inputMode="decimal" className="field field-right tnum ben-in" value={v[b.key]} placeholder="0" onChange={e => setV(p => ({ ...p, [b.key]: clean(e.target.value) }))} />
+                {first && <input type="text" inputMode="decimal" className="field field-right tnum ben-in" value={bn[b.key]} placeholder={v[b.key] || "same"} onChange={e => setBn(p => ({ ...p, [b.key]: clean(e.target.value) }))} />}
+              </div>
+            ))}
+          </div>
+        </div>
+      ))}
+      <div className="section-footer">{first ? "Balance now: what your portal shows today. Leave blank if nothing is used yet." : "Last year's claims stay in each benefit's history."} You can change entitlements later by tapping a benefit.</div>
+      <ActionRow onCancel={onLater} cancelLabel="Later" style={{ marginTop: 14 }}>
+        <HaloPill label={first ? "Save" : `Start ${yr}`} doneLabel="Done ✓" onConfirm={() => onDone(v, first ? bn : null)} />
+      </ActionRow>
+    </Sheet>
+  );
+}
+
+function BenefitClaimSheet({ who, initialKey, ent, yr, claims, used, onClose, onAdd, onDelete, onEnt }) {
+  const opts = benFor(who);
+  const [key, setKey] = useState(initialKey);
+  const b = BENEFITS.find(x => x.key === key) || opts[0];
+  const [amt, setAmt] = useState("");
+  const [date, setDate] = useState(todayISO());
+  const [note, setNote] = useState("");
+  const [entDraft, setEntDraft] = useState(String(Number(ent[key]) || 0));
+  useEffect(() => { setEntDraft(String(Number(ent[key]) || 0)); }, [key]);
+  const e = Number(ent[key]) || 0, u = used(key), left = r2(e - u);
+  const mine = claims.filter(c => c.key === key).sort((a, c) => String(c.date).localeCompare(String(a.date)));
+  const thisYear = mine.filter(c => String(c.date || "").startsWith(yr)), older = mine.filter(c => !String(c.date || "").startsWith(yr));
+  const [delAsk, setDelAsk] = useState(null);
+  const valid = parseFloat(amt) > 0;
+  const fmtD = d => parseDue(d).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+  return (
+    <Sheet onClose={onClose}>
+      <SheetBar title="Log Claim" onCancel={onClose} />
+      <div className="scroll-x" style={{ marginBottom: 10 }}>
+        {opts.map(o => <button key={o.key} className="chip" onClick={() => { window.fx?.haptic(); setKey(o.key); setDelAsk(null); }}
+          style={{ background: key === o.key ? (who === "emp" ? "var(--pink)" : "var(--purple)") : "var(--fill)", color: key === o.key ? "#fff" : "var(--label)" }}>{benLabel(o)}</button>)}
+      </div>
+      <div style={{ display: "flex", alignItems: "baseline", gap: 8, margin: "2px 4px 10px" }}>
+        <span style={{ fontFamily: "var(--round)", fontSize: 30, fontWeight: 700, color: left < 0 ? "var(--orange)" : "var(--label)" }}>{benAmt(Math.abs(left), b.unit)}</span>
+        <span style={{ fontSize: 15, color: "var(--label2)" }}>{left < 0 ? "over" : "left"} of {benAmt(e, b.unit)}</span>
+      </div>
+      <div className="group">
+        <div className="row" style={{ padding: "10px 16px", gap: 10 }}>
+          <span className="row-label">{b.unit === "Days" ? "Days" : "Amount"}</span>
+          <span style={{ color: "var(--label3)" }}>{b.unit === "Days" ? "" : "S$"}</span>
+          <input type="text" inputMode="decimal" className="field field-right tnum" style={{ width: 120, fontSize: 19, fontWeight: 600 }} value={amt} placeholder="0.00" onChange={ev => setAmt(ev.target.value.replace(/[^0-9.]/g, ""))} />
+        </div>
+        <div className="row" style={{ padding: "8px 16px" }}><span className="row-label">Date</span><DateField value={date} onChange={setDate} short /></div>
+        <div className="row" style={{ padding: "8px 16px" }}><input type="text" className="field" placeholder="Note (clinic, receipt no.)" value={note} onChange={ev => setNote(ev.target.value)} /></div>
+      </div>
+      <ActionRow onCancel={onClose} style={{ marginTop: 14 }}>
+        <HaloPill label="Save Claim" doneLabel="Saved ✓" disabled={!valid} onConfirm={() => valid && onAdd({ key, who: b.who === "both" ? who : b.who, amount: r2(parseFloat(amt)), date: date || todayISO(), note: note.trim() })} />
+      </ActionRow>
+
+      <div className="section-label">{yr} claims · {benLabel(b)}</div>
+      {thisYear.length === 0 ? <div className="group" style={{ padding: "12px 16px", fontSize: 15, color: "var(--label2)" }}>No claims yet this year.</div> :
+        <div className="group">
+          {thisYear.map(c => (
+            <div key={c.id} className="row" style={{ "--inset": "16px", padding: "9px 12px 9px 16px", gap: 10 }}>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontSize: 15.5 }}>{benAmt(c.amount, b.unit)}{b.key === "fam_op" && c.who && !c.opening && <span style={{ fontSize: 12, color: "var(--label3)" }}> · {c.who === "dep" ? "Dependent" : "Employee"}</span>}</div>
+                <div style={{ fontSize: 12.5, color: "var(--label2)" }}>{fmtD(c.date)}{c.note ? ` · ${c.note}` : ""}</div>
+              </div>
+              <button className="nav-btn" style={{ fontSize: 14, padding: "4px 6px", color: delAsk === c.id ? "var(--red)" : "var(--label3)", fontWeight: delAsk === c.id ? 700 : 500 }}
+                onClick={() => { if (delAsk === c.id) { onDelete(c.id); setDelAsk(null); } else { window.fx?.haptic(); setDelAsk(c.id); } }}>{delAsk === c.id ? "Delete?" : "✕"}</button>
+            </div>
+          ))}
+        </div>}
+      {older.length > 0 && <div className="section-footer">{older.length} claim{older.length > 1 ? "s" : ""} from earlier years kept in history.</div>}
+
+      <div className="section-label">Yearly entitlement ({yr})</div>
+      <div className="group">
+        <div className="row" style={{ padding: "8px 16px", gap: 10 }}>
+          <span className="row-label">{b.name}</span>
+          <span style={{ color: "var(--label3)" }}>{b.unit === "Days" ? "days" : "S$"}</span>
+          <input type="text" inputMode="decimal" className="field field-right tnum" style={{ width: 110 }} value={entDraft}
+            onChange={ev => setEntDraft(ev.target.value.replace(/[^0-9.]/g, ""))} onBlur={() => { if (String(Number(ent[key]) || 0) !== entDraft) { onEnt(key, entDraft); window.fx?.haptic(); } }} />
+        </div>
+      </div>
+      <div className="section-footer">Starts fresh every 1 January.{b.key === "fam_op" ? " Shared by employee and dependents." : ""}</div>
     </Sheet>
   );
 }
@@ -1459,7 +1708,7 @@ function LeaveTracker({ onLogsChanged, initialTab, toast, addSignal }) {
       // Add any new built-in leave type the user doesn't have yet, then keep the default order
       const savedIds = new Set(saved.map(l => l.id));
       let removed = []; try { removed = JSON.parse(localStorage.getItem("mytasks_leave_removed") || "[]"); } catch { }
-      const missing = LEAVE_TYPES_DEFAULT.filter(d => !savedIds.has(d.id) && !removed.includes(d.id));
+      const missing = LEAVE_TYPES_DEFAULT.filter(d => !savedIds.has(d.id) && !removed.includes(d.id) && !(d.id === "hl" && saved.some(isHL)));
       const merged = [...saved, ...missing];
       const order = LEAVE_TYPES_DEFAULT.map(d => d.id);
       return [...merged].sort((a, b) => {
@@ -1510,7 +1759,10 @@ function LeaveTracker({ onLogsChanged, initialTab, toast, addSignal }) {
     const next = leaves.map(l => {
       if (l.id === "annual" && v.annual !== undefined) return { ...l, cf: num(v.bf), total: num(v.annual), used: ahead.annual || 0 };
       if (["sick", "ccl", "birthday"].includes(l.id) && v[l.id] !== undefined) return { ...l, cf: 0, total: num(v[l.id]), used: ahead[l.id] || 0 };
+      if (isHL(l) && v.hl !== undefined) return { ...l, cf: 0, total: num(v.hl), used: ahead[l.id] || 0 };
       if (l.id === "timeoff" && v.timeoff !== undefined && String(v.timeoff).trim() !== "") return { ...l, cf: 0, total: num(v.timeoff), used: ahead.timeoff || 0 };
+      const xv = v["x_" + l.id];
+      if (xv !== undefined && String(xv).trim() !== "") return { ...l, cf: 0, total: num(xv), used: ahead[l.id] || 0 };
       return l;
     });
     setLeaves(next);
@@ -1519,7 +1771,9 @@ function LeaveTracker({ onLogsChanged, initialTab, toast, addSignal }) {
     const parts = [];
     if (v.annual !== undefined) parts.push(`${lab("annual")} ${num(v.annual)}${num(v.bf) ? ` + ${num(v.bf)} brought forward` : ""}`);
     ["sick", "ccl", "birthday"].forEach(id => { if (v[id] !== undefined) parts.push(`${lab(id)} ${num(v[id])}`); });
+    if (v.hl !== undefined) parts.push(`${(leaves.find(isHL) || {}).label || "HL"} ${num(v.hl)}`);
     if (v.timeoff !== undefined && String(v.timeoff).trim() !== "") parts.push(`${lab("timeoff")} ${num(v.timeoff)} hrs`);
+    leaves.filter(l => !SETUP_IDS.includes(l.id) && !isHL(l)).forEach(l => { const xv = v["x_" + l.id]; if (xv !== undefined && String(xv).trim() !== "") parts.push(`${l.label} ${num(xv)}`); });
     const note = { year: yr, text: parts.join(" · ") + "." };
     try { localStorage.setItem("mytasks_leave_newyear_note", JSON.stringify(note)); } catch { }
     setYearNote(note); setSetup(null);
@@ -1715,7 +1969,8 @@ function LeaveTracker({ onLogsChanged, initialTab, toast, addSignal }) {
                   {(() => {
                     // Used-up leave types sink to the bottom; everything else keeps its order
                     const empty = l => { const x = leaveSplit(l); return (x.total > 0 || x.cf > 0 || l.id === "phil") && x.left <= 0; };
-                    return [...leaves.filter(l => !empty(l)), ...leaves.filter(empty)];
+                    const shown = leaves.filter(l => !isZeroLeave(l)); // 0 days and nothing used: hidden until it gets a day
+                    return [...shown.filter(l => !empty(l)), ...shown.filter(empty)];
                   })().map(l => {
                     const x = leaveSplit(l);
                     if (x.total <= 0 && l.id !== "phil") return row(l, r2(l.used), `${l.unit} used`, x.cf > 0 ? `${x.cfLeft} brought fwd left` : "Running total, no cap", null, false);
@@ -2113,14 +2368,18 @@ function App() {
   const setSubcats = (val) => setSubcatsRaw(prev => { const next = typeof val === "function" ? val(prev) : val; try { localStorage.setItem("mytasks_subcats", JSON.stringify(next)); } catch { } return next; });
 
   const [view, setView] = useState("home");
-  const [mainPage, setMainPage] = useState("expense"); // "expense" | "tasks" | "leave" | "data"
-  const PAGES = ["expense", "tasks", "leave", "data"];
+  const [mainPage, setMainPage] = useState("expense"); // "expense" | "tasks" | "leave" | "benefits" | "data" (data: hold the + button)
+  const PAGES = ["expense", "tasks", "leave", "benefits"];
+  const [benAddSignal, setBenAddSignal] = useState(0);
+  const [benKey, setBenKey] = useState(0);
+  const prevPageRef = useRef("expense");
   const [pageAnim, setPageAnim] = useState("");
   const [expSheet, setExpSheet] = useState(false);
   const [leaveAddSignal, setLeaveAddSignal] = useState(0);
   const goPage = (key) => {
     if (key === mainPage) return;
-    const dir = PAGES.indexOf(key) > PAGES.indexOf(mainPage) ? 1 : -1;
+    const dir = key === "data" ? 1 : mainPage === "data" ? -1 : PAGES.indexOf(key) > PAGES.indexOf(mainPage) ? 1 : -1;
+    if (key === "data") prevPageRef.current = mainPage;
     setPageAnim(dir > 0 ? "page-from-right" : "page-from-left");
     window.fx?.haptic();
     setMainPage(key); setView("home"); window.scrollTo(0, 0);
@@ -2305,7 +2564,8 @@ function App() {
     try { leaveLogs = JSON.parse(localStorage.getItem("mytasks_leave_logs") || "null"); } catch { }
     let expense = await requestExpenseExport();
     if (!expense) { try { const raw = localStorage.getItem("expense_tracker_sgd_myr_clean_v3"); if (raw) expense = JSON.parse(raw); } catch { } }
-    const data = JSON.stringify({ version: 1, exportedAt: new Date().toISOString(), tasks: { items, subcats }, leave: { leaves, leaveLogs }, expense }, null, 2);
+    let benefits = null; try { benefits = JSON.parse(localStorage.getItem("mytasks_benefits") || "null"); } catch { }
+    const data = JSON.stringify({ version: 1, exportedAt: new Date().toISOString(), tasks: { items, subcats }, leave: { leaves, leaveLogs }, expense, benefits }, null, 2);
     const blob = new Blob([data], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -2329,6 +2589,7 @@ function App() {
           if (parsed.tasks?.subcats) setSubcats(parsed.tasks.subcats);
           if (parsed.leave?.leaves) { try { localStorage.setItem("mytasks_leaves", JSON.stringify(parsed.leave.leaves)); } catch { } }
           if (parsed.leave?.leaveLogs) { try { localStorage.setItem("mytasks_leave_logs", JSON.stringify(parsed.leave.leaveLogs)); } catch { } }
+          if (parsed.benefits) { try { localStorage.setItem("mytasks_benefits", JSON.stringify(parsed.benefits)); } catch { } setBenKey(k => k + 1); }
           if (parsed.expense) {
             try { localStorage.setItem("expense_tracker_sgd_myr_clean_v3", JSON.stringify(parsed.expense)); } catch { }
             await sendExpenseImport(parsed.expense);
@@ -2350,9 +2611,9 @@ function App() {
     { key: "expense", label: "Expense", icon: <svg width="24" height="24" viewBox="0 0 24 24" fill="none"><rect x="2.5" y="5" width="19" height="14" rx="3" stroke="currentColor" strokeWidth="1.8" /><path d="M2.5 9.5h19" stroke="currentColor" strokeWidth="1.8" /><path d="M6 15h4" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg> },
     { key: "tasks", label: "To Do", badge: urgentItems.length, icon: <svg width="24" height="24" viewBox="0 0 24 24" fill="none"><circle cx="5" cy="6.5" r="1.6" fill="currentColor" /><circle cx="5" cy="12" r="1.6" fill="currentColor" /><circle cx="5" cy="17.5" r="1.6" fill="currentColor" /><path d="M9.5 6.5h11M9.5 12h11M9.5 17.5h11" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg> },
     { key: "leave", label: "Leave", badge: unsubmittedCount, icon: <svg width="24" height="24" viewBox="0 0 24 24" fill="none"><rect x="3" y="4.5" width="18" height="16" rx="3" stroke="currentColor" strokeWidth="1.8" /><path d="M8 2.5v4M16 2.5v4M3 10h18" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg> },
-    { key: "data", label: "Data", icon: <svg width="24" height="24" viewBox="0 0 24 24" fill="none"><ellipse cx="12" cy="6" rx="8" ry="3" stroke="currentColor" strokeWidth="1.8" /><path d="M4 6v6c0 1.66 3.58 3 8 3s8-1.34 8-3V6M4 12v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6" stroke="currentColor" strokeWidth="1.8" /></svg> },
+    { key: "benefits", label: "Benefits", icon: <svg width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M12 3.2l7 2.6v5.6c0 4.6-3 8.1-7 9.4-4-1.3-7-4.8-7-9.4V5.8z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" /><path d="M12 8.5v6M9 11.5h6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg> },
   ];
-  const SLOT = { expense: 0, tasks: 1, leave: 3, data: 4 };
+  const SLOT = { expense: 0, tasks: 1, leave: 3, benefits: 4 };
   const tabIdx = SLOT[mainPage] ?? 0;
   const PLUS = {
     expense: { g: "linear-gradient(140deg,#2F80FF,#5A5CF0)", sh: "rgba(70,90,240,.55)", label: "Add expense",
@@ -2361,11 +2622,35 @@ function App() {
       icon: <svg width="26" height="26" viewBox="0 0 24 24" fill="none"><rect x="3" y="3.5" width="13.5" height="13.5" rx="3.5" stroke="#1C1C1E" strokeWidth="2" /><path d="M6.6 10.3l2.3 2.3 4.2-4.6" stroke="#1C1C1E" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /><circle cx="17.5" cy="17" r="4.6" fill="#1C1C1E" /><path d="M17.5 14.9v4.2M15.4 17h4.2" stroke="#fff" strokeWidth="1.9" strokeLinecap="round" /></svg> },
     leave: { g: "linear-gradient(140deg,#16B26A,#1F8FD6)", sh: "rgba(20,160,130,.55)", label: "Log leave",
       icon: <svg width="24" height="24" viewBox="0 0 24 24" fill="none"><rect x="3.5" y="5" width="17" height="15.5" rx="3" stroke="#fff" strokeWidth="2" /><path d="M8 3v4M16 3v4M12 10.5v6M9 13.5h6" stroke="#fff" strokeWidth="2" strokeLinecap="round" /></svg> },
+    benefits: { g: "linear-gradient(140deg,#FF3B6F,#B04CFF)", sh: "rgba(220,60,160,.5)", label: "Log claim",
+      icon: <svg width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M12 3.5l6.5 2.4v5.2c0 4.3-2.8 7.5-6.5 8.8-3.7-1.3-6.5-4.5-6.5-8.8V5.9z" stroke="#fff" strokeWidth="2" strokeLinejoin="round" /><path d="M12 8.6v5.8M9.1 11.5h5.8" stroke="#fff" strokeWidth="2" strokeLinecap="round" /></svg> },
     data: { g: "linear-gradient(140deg,#48484A,#8E8E93)", sh: "rgba(0,0,0,.4)", label: "Back up now",
       icon: <svg width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19.5h14" stroke="#fff" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" /></svg> },
   };
   const plus = PLUS[mainPage] || PLUS.expense;
+  // Hold the + button for 3 seconds to open the Data page (backup / restore)
+  const holdRef = useRef({ t: null, fired: false, x: 0, y: 0 });
+  const endHold = () => {
+    const h = holdRef.current; clearTimeout(h.t); h.t = null; document.body.classList.remove("plus-holding");
+    window.removeEventListener("pointerup", endHold); window.removeEventListener("pointercancel", endHold); window.removeEventListener("pointermove", moveHold);
+  };
+  const moveHold = (ev) => { const h = holdRef.current; if (Math.abs(ev.clientX - h.x) > 14 || Math.abs(ev.clientY - h.y) > 14) endHold(); };
+  const startHold = (ev) => {
+    const h = holdRef.current; endHold(); h.fired = false; h.x = ev.clientX; h.y = ev.clientY;
+    if (mainPage === "data") return;
+    document.body.classList.add("plus-holding");
+    window.addEventListener("pointerup", endHold); window.addEventListener("pointercancel", endHold); window.addEventListener("pointermove", moveHold);
+    h.t = setTimeout(() => {
+      h.fired = true; endHold(); window.fx?.haptic("heavy");
+      const clear = () => { window.removeEventListener("pointerup", clear); window.removeEventListener("pointercancel", clear); setTimeout(() => { h.fired = false; }, 350); };
+      window.addEventListener("pointerup", clear); window.addEventListener("pointercancel", clear);
+      try { const w = expenseIframeRef.current?.contentWindow; w && w.__resetHome && w.__resetHome(); } catch { }
+      setExpSheet(false); document.body.classList.remove("exp-sheet");
+      goPage("data");
+    }, 3000);
+  };
   const onPlus = (e) => {
+    if (holdRef.current.fired) { holdRef.current.fired = false; return; }
     window.fx?.haptic();
     if (mainPage === "expense") {
       // Call straight into the Expense page during the tap, so iPhone allows the keyboard to open
@@ -2374,6 +2659,7 @@ function App() {
     }
     else if (mainPage === "tasks") openAdd();
     else if (mainPage === "leave") setLeaveAddSignal(n => n + 1);
+    else if (mainPage === "benefits") setBenAddSignal(n => n + 1);
     else if (mainPage === "data") { window.fx?.burstAt(e.currentTarget); doBackup(); }
   };
   // Tapping a tab always lands on that tab's main page, with anything open closed and filters cleared
@@ -2395,10 +2681,11 @@ function App() {
   );
   const TabBar = () => (
     <nav className="tabbar glass five">
-      <div className="tab-blob" style={{ transform: `translateX(${tabIdx * 100}%)` }} />
+      <div className="tab-blob" style={{ transform: `translateX(${tabIdx * 100}%)`, opacity: mainPage === "data" ? 0 : 1 }} />
       {TABS.slice(0, 2).map(tabBtn)}
       <div className="plus-slot">
-        <button className="plus-btn" aria-label={plus.label} onClick={onPlus} style={{ background: plus.g, boxShadow: `0 10px 24px -8px ${plus.sh}, inset 0 1px 0 rgba(255,255,255,.35)` }}>
+        <svg className="hold-ring" viewBox="0 0 64 64"><circle cx="32" cy="32" r="29" /></svg>
+        <button className="plus-btn" aria-label={plus.label + " · hold 3s for Data"} onClick={onPlus} onPointerDown={startHold} onContextMenu={e => e.preventDefault()} style={{ background: plus.g, boxShadow: `0 10px 24px -8px ${plus.sh}, inset 0 1px 0 rgba(255,255,255,.35)` }}>
           <span className="plus-ic" key={mainPage}>{plus.icon}</span>
         </button>
       </div>
@@ -2578,7 +2865,7 @@ function App() {
     <div {...pageSwipeProps}>
       {expenseLayer}
       <div className="page fit" key="data" style={animStyle}>
-        <NavHeader title="Data" />
+        <NavHeader title="Data" right={<button className="nav-btn" style={{ fontSize: 17, fontWeight: 600 }} onClick={() => goPage(prevPageRef.current || "expense")}>Done</button>} />
         <div className="page-inner">
           {(() => {
             const days = lastBackup ? Math.floor((Date.now() - new Date(lastBackup)) / 86400000) : null;
@@ -2597,6 +2884,7 @@ function App() {
             {[
               { label: "To Do", sub: `${items.length} task${items.length !== 1 ? "s" : ""} and subcategories`, color: "var(--indigo)", icon: <svg width="16" height="16" viewBox="0 0 24 24" fill="none"><path d="M9 6.5h11M9 12h11M9 17.5h11M4 6.5h.5M4 12h.5M4 17.5h.5" stroke="#fff" strokeWidth="2.4" strokeLinecap="round" /></svg> },
               { label: "Leave", sub: "Entitlements and history", color: "var(--orange)", icon: <svg width="16" height="16" viewBox="0 0 24 24" fill="none"><rect x="3" y="4.5" width="18" height="16" rx="3" stroke="#fff" strokeWidth="2.2" /><path d="M3 10h18M8 2.5v4M16 2.5v4" stroke="#fff" strokeWidth="2.2" strokeLinecap="round" /></svg> },
+              { label: "Benefits", sub: "Entitlements and claims", color: "var(--pink)", icon: <svg width="16" height="16" viewBox="0 0 24 24" fill="none"><path d="M12 3.5l6.5 2.4v5.2c0 4.3-2.8 7.5-6.5 8.8-3.7-1.3-6.5-4.5-6.5-8.8V5.9z" stroke="#fff" strokeWidth="2.2" strokeLinejoin="round" /></svg> },
               { label: "Expense", sub: "Transactions, budgets, categories", color: "var(--green)", icon: <svg width="16" height="16" viewBox="0 0 24 24" fill="none"><rect x="2.5" y="5" width="19" height="14" rx="3" stroke="#fff" strokeWidth="2.2" /><path d="M2.5 10h19" stroke="#fff" strokeWidth="2.2" /></svg> },
             ].map(r => (
               <div key={r.label} className="row" style={{ "--inset": "58px" }}>
@@ -2626,6 +2914,15 @@ function App() {
   );
 
   // ── LEAVE PAGE ────────────────────────────────────────────
+  if (mainPage === "benefits") return (
+    <div {...pageSwipeProps}>
+      {expenseLayer}
+      <div key="benefits" style={animStyle}><BenefitsPage key={benKey} toast={showToast} addSignal={benAddSignal} /></div>
+      <TabBar />
+      {toastEl}
+    </div>
+  );
+
   if (mainPage === "leave") return (
     <div {...pageSwipeProps}>
       {expenseLayer}
