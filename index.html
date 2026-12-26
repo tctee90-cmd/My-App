@@ -274,8 +274,8 @@
     .plus-btn { -webkit-touch-callout:none; -webkit-user-select:none; user-select:none; touch-action:manipulation; }
     .hold-ring { position:absolute; width:64px; height:64px; left:50%; top:50%; margin:-32px 0 0 -32px; pointer-events:none; z-index:3; opacity:0; transform:rotate(-90deg); }
     .hold-ring circle { fill:none; stroke:var(--label); stroke-width:3.2; stroke-linecap:round; stroke-dasharray:182.2; stroke-dashoffset:182.2; }
-    body.plus-holding .hold-ring { animation:hold-show .2s .3s forwards; }
-    body.plus-holding .hold-ring circle { animation:hold-fill 3s linear forwards; }
+    body.plus-holding .hold-ring { animation:hold-show .15s .15s forwards; }
+    body.plus-holding .hold-ring circle { animation:hold-fill 1s linear forwards; }
     @keyframes hold-show { to { opacity:1; } }
     @keyframes hold-fill { to { stroke-dashoffset:0; } }
     /* Benefits */
@@ -514,7 +514,7 @@
     .lg-main { right:100px; }
     .lg-caps { right:14px !important; }
     /* Log Leave keeps one size for every leave type */
-    .sheet.fixed-sheet { box-sizing:border-box; display:flex; flex-direction:column; height:min(690px, calc(100vh - var(--safe-top,0px) - 24px)) !important; min-height:0 !important; max-height:none !important; overflow-y:auto; }
+    .sheet.fixed-sheet { box-sizing:border-box; display:flex; flex-direction:column; height:calc(100vh - max(var(--safe-top,0px), 12px) - 10px) !important; min-height:0 !important; max-height:none !important; overflow-y:auto; }
     .sheet.fixed-sheet > * { flex-shrink:0; }
     /* v21: leave calendar */
     .lg-pill.lg-cal { background:rgba(255,255,255,.18); -webkit-backdrop-filter:blur(10px); backdrop-filter:blur(10px); box-shadow:inset 0 0 0 .5px rgba(255,255,255,.35); padding:5px 11px; cursor:pointer; }
@@ -1499,24 +1499,37 @@ const BENEFITS = [
 ];
 const BEN_KEY = "mytasks_benefits";
 const BEN_ORDER = { emp: ["emp_dental", "emp_hosp", "fam_op", "emp_op", "emp_spec", "emp_ward"], dep: ["dep_hosp", "fam_op", "dep_spec", "dep_ward"] };
-const benFor = who => BEN_ORDER[who].map(k => BENEFITS.find(b => b.key === k));
+// Benefits you add yourself (stored with the data). Removed ones are kept, hidden, so old claims still show their name.
+let BEN_CUSTOM = [];
+const allBen = (withRemoved) => [...BENEFITS, ...BEN_CUSTOM.filter(b => withRemoved || !b.removed)];
+const findBen = key => allBen(true).find(b => b.key === key) || { key, who: "emp", name: "Benefit", unit: "SGD" };
+const benFor = who => [...BEN_ORDER[who].map(k => BENEFITS.find(b => b.key === k)), ...BEN_CUSTOM.filter(b => !b.removed && (b.who === who || b.who === "both"))];
 const benLabel = b => b.name + (b.sub ? ` (${b.sub})` : "");
 const benAmt = (n, unit) => unit === "Days" ? `${r2(n)} day${Math.abs(r2(n)) === 1 ? "" : "s"}` : "S$" + Number(n || 0).toLocaleString("en-SG", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-function loadBenefits() { try { const d = JSON.parse(localStorage.getItem(BEN_KEY) || "null"); if (d && d.ent) return { ent: d.ent, claims: d.claims || [] }; } catch { } return { ent: {}, claims: [] }; }
+// Claim status: "submitted" (waiting for the system to approve) or "approved". Older claims count as approved.
+const BEN_FOLLOWUP_DAYS = 7;
+const benWaitDays = c => Math.max(0, Math.floor((Date.now() - parseDue(c.subDate || c.date).getTime()) / 86400000));
+const benPending = c => !c.opening && c.status === "submitted";
+const benFollowUp = c => benPending(c) && benWaitDays(c) >= BEN_FOLLOWUP_DAYS;
+function benFollowUpCount() { try { const d = JSON.parse(localStorage.getItem("mytasks_benefits") || "null"); return d && Array.isArray(d.claims) ? d.claims.filter(benFollowUp).length : 0; } catch { return 0; } }
+function loadBenefits() { try { const d = JSON.parse(localStorage.getItem(BEN_KEY) || "null"); if (d && d.ent) return { ent: d.ent, claims: d.claims || [], custom: d.custom || [] }; } catch { } return { ent: {}, claims: [], custom: [] }; }
 
-function BenefitsPage({ toast, addSignal }) {
+function BenefitsPage({ toast, addSignal, onChanged }) {
   const yr = String(new Date().getFullYear());
   const [data, setDataRaw] = useState(loadBenefits);
-  const setData = fn => setDataRaw(prev => { const next = typeof fn === "function" ? fn(prev) : fn; try { localStorage.setItem(BEN_KEY, JSON.stringify(next)); } catch { } return next; });
+  const setData = fn => setDataRaw(prev => { const next = typeof fn === "function" ? fn(prev) : fn; try { localStorage.setItem(BEN_KEY, JSON.stringify(next)); } catch { } setTimeout(() => onChanged && onChanged(), 0); return next; });
+  const setStatus = (id, status) => { window.fx?.haptic(); setData(p => ({ ...p, claims: p.claims.map(c => c.id === id ? { ...c, status } : c) })); if (status === "approved") toast?.("Marked approved"); };
   const [who, setWho] = useState(() => { try { return localStorage.getItem("mytasks_benefit_who") || "emp"; } catch { return "emp"; } });
   const pickWho = w => { window.fx?.haptic(); setWho(w); try { localStorage.setItem("mytasks_benefit_who", w); } catch { } };
+  BEN_CUSTOM = data.custom || [];
   const years = Object.keys(data.ent).sort();
   const needSetup = !data.ent[yr];
   const first = years.length === 0;
-  const [setupOpen, setSetupOpen] = useState(needSetup);
+  const [setupOpen, setSetupOpen] = useState(needSetup ? "setup" : null); // "setup" | "edit"
+  const [view, setView] = useState("home");
   const [sheet, setSheet] = useState(null); // benefit key for the claim sheet
   const first_ = useRef(true);
-  useEffect(() => { if (first_.current) { first_.current = false; return; } if (needSetup) setSetupOpen(true); else setSheet(benFor(who)[0].key); }, [addSignal]);
+  useEffect(() => { if (first_.current) { first_.current = false; return; } if (needSetup) setSetupOpen("setup"); else setSheet(benFor(who)[0].key); }, [addSignal]);
 
   const ent = data.ent[yr] || {};
   const used = key => r2(data.claims.filter(c => c.key === key && String(c.date || "").startsWith(yr)).reduce((a, c) => a + Number(c.amount || 0), 0));
@@ -1528,29 +1541,103 @@ function BenefitsPage({ toast, addSignal }) {
   const ward = list.find(b => b.unit === "Days");
   const nClaims = data.claims.filter(c => !c.opening && String(c.date || "").startsWith(yr) && list.some(b => b.key === c.key)).length;
 
-  const saveSetup = (vals, balNow) => {
+  // vals: yearly entitlement per benefit. balNow: balance to match (portal). Blank balance keeps what's tracked.
+  const saveSetup = (vals, balNow, mode, custom) => {
+    if (custom) BEN_CUSTOM = custom;
     setData(prev => {
       const e = { ...prev.ent, [yr]: {} };
-      BENEFITS.forEach(b => { e[yr][b.key] = Math.max(0, parseFloat(vals[b.key]) || 0); });
+      allBen().forEach(b => { e[yr][b.key] = Math.max(0, parseFloat(vals[b.key]) || 0); });
       let claims = prev.claims;
-      if (balNow) BENEFITS.forEach(b => {
+      if (balNow) allBen().forEach(b => {
         const bn = String(balNow[b.key] ?? "").trim(); if (bn === "") return;
-        const usedBefore = r2(e[yr][b.key] - Math.max(0, parseFloat(bn) || 0));
-        if (usedBefore > 0) claims = [{ id: Date.now() + Math.random(), key: b.key, who: b.who === "dep" ? "dep" : "emp", amount: usedBefore, date: todayISO(), note: "Used before tracking", opening: true }, ...claims];
+        const isOpen = c => c.opening && c.key === b.key && String(c.date || "").startsWith(yr);
+        const old = claims.find(isOpen);
+        claims = claims.filter(c => !isOpen(c));
+        const tracked = claims.filter(c => c.key === b.key && String(c.date || "").startsWith(yr)).reduce((a, c) => a + Number(c.amount || 0), 0);
+        const before = r2(e[yr][b.key] - Math.max(0, parseFloat(bn) || 0) - tracked);
+        if (before > 0) claims = [{ id: old ? old.id : Date.now() + Math.random(), key: b.key, who: b.who === "dep" ? "dep" : "emp", amount: before, date: old ? old.date : todayISO(), note: "Used before tracking", opening: true }, ...claims];
       });
-      return { ent: e, claims };
+      return { ent: e, claims, custom: custom || prev.custom || [] };
     });
-    setSetupOpen(false); window.fx?.burst && window.fx.burst();
-    toast?.(first ? "Benefits set up" : `Benefits set for ${yr}`);
+    setSetupOpen(null);
+    if (mode !== "edit") window.fx?.burst && window.fx.burst();
+    toast?.(mode === "edit" ? "Entitlements updated" : first ? "Benefits set up" : `Benefits set for ${yr}`);
   };
+
+  const setupSheet = setupOpen && <BenefitSetupSheet mode={setupOpen === "edit" ? "edit" : first ? "first" : "year"} yr={yr}
+    prevEnt={setupOpen === "edit" ? ent : years.length ? data.ent[years[years.length - 1]] : {}}
+    curBal={setupOpen === "edit" ? Object.fromEntries(allBen().map(b => [b.key, String(bal(b.key))])) : null}
+    custom={data.custom || []}
+    onLater={() => setSetupOpen(null)} onDone={(v, bn, cu) => saveSetup(v, bn, setupOpen === "edit" ? "edit" : "setup", cu)} />;
+  const [histYear, setHistYear] = useState("All");
+  const [delAsk, setDelAsk] = useState(null);
+  const pendingAll = data.claims.filter(benPending), followAll = data.claims.filter(benFollowUp);
+  const real = data.claims.filter(c => !c.opening);
+  const claimYears = [...new Set(real.map(c => String(c.date || "").slice(0, 4)).filter(Boolean))].sort().reverse();
+  const shownClaims = real.filter(c => histYear === "All" || (histYear === "Waiting" ? benPending(c) : String(c.date || "").startsWith(histYear))).sort((a, c) => String(c.date).localeCompare(String(a.date)) || (c.id - a.id));
+  const fmtD = d => parseDue(d).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+
+  if (view === "history") return (
+    <div className="page">
+      <div className="navbar" style={{ marginTop: "calc(-1 * var(--safe-top))" }}><div className="navbar-inner"><div style={{ justifySelf: "start" }}><BackBtn label="Benefits" onClick={() => { setView("home"); setDelAsk(null); window.scrollTo(0, 0); }} /></div><div /><div /></div></div>
+      <div className="page-inner" style={{ animation: "slide-in .42s var(--ease) both" }}>
+        <h1 className="large-title" style={{ margin: "2px 4px 10px" }}>History</h1>
+        <div className="group" style={{ marginBottom: 12 }}>
+          <button className="row" style={{ "--inset": "58px" }} onClick={() => { window.fx?.haptic(); setSetupOpen(data.ent[yr] ? "edit" : "setup"); }}>
+            <div className="icon-sq" style={{ background: "linear-gradient(140deg,#FF3B6F,#B04CFF)" }}><svg width="16" height="16" viewBox="0 0 24 24" fill="none"><path d="M4 20h4L19 9l-4-4L4 16z" stroke="#fff" strokeWidth="2.2" strokeLinejoin="round" /></svg></div>
+            <span className="row-label">Entitlements {yr}</span>
+            <span className="chev"><Chevron /></span>
+          </button>
+        </div>
+        {claimYears.length > 0 && (
+          <div className="scroll-x" style={{ marginBottom: 12 }}>
+            {["All", ...(pendingAll.length ? ["Waiting"] : []), ...claimYears].map(y => (
+              <button key={y} className="chip" onClick={() => setHistYear(y)} style={{ background: histYear === y ? "var(--pink)" : "var(--card)", color: histYear === y ? "#fff" : "var(--label)" }}>{y === "Waiting" ? `Waiting · ${pendingAll.length}` : y}</button>
+            ))}
+          </div>
+        )}
+        {shownClaims.length === 0 ? <div style={{ padding: "60px 0", textAlign: "center", color: "var(--label2)", fontSize: 15 }}>No claims logged yet</div> : (
+          <div className="group">
+            {shownClaims.map(c => {
+              const b = findBen(c.key);
+              const w = b.who === "both" ? c.who : b.who;
+              return (
+                <div key={c.id} className="row" style={{ "--inset": "16px", padding: "11px 12px 11px 16px", gap: 10 }}>
+                  <span style={{ width: 9, height: 9, borderRadius: "50%", background: w === "dep" ? "var(--purple)" : "var(--pink)", flexShrink: 0 }} />
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+                      <span style={{ fontSize: 16, fontWeight: 500, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{benLabel(b)}</span>
+                      <span className="tnum" style={{ fontSize: 16, fontWeight: 600, flexShrink: 0 }}>{benAmt(c.amount, b.unit)}</span>
+                    </div>
+                    <div style={{ fontSize: 13, color: "var(--label2)", marginTop: 2 }}>{fmtD(c.date)} · {w === "dep" ? "Dependent" : "Employee"}{c.note ? ` · ${c.note}` : ""}</div>
+                    <button className="capsule" onClick={() => setStatus(c.id, benPending(c) ? "approved" : "submitted")}
+                      style={{ marginTop: 7, display: "inline-flex", alignItems: "center", gap: 6, padding: "5px 11px", fontSize: 13,
+                        background: !benPending(c) ? tint("var(--green)", 15) : benFollowUp(c) ? tint("var(--orange)", 16) : tint("var(--blue)", 14),
+                        color: !benPending(c) ? "var(--green)" : benFollowUp(c) ? "var(--orange)" : "var(--blue)" }}>
+                      {!benPending(c) ? "✓ Approved" : benFollowUp(c) ? `Submitted ${benWaitDays(c)} days · follow up` : `Submitted${benWaitDays(c) ? ` ${benWaitDays(c)}d ago` : " today"} · tap when approved`}
+                    </button>
+                  </div>
+                  <button className="nav-btn" style={{ fontSize: 14, padding: "4px 4px", color: delAsk === c.id ? "var(--orange)" : "var(--label3)", fontWeight: delAsk === c.id ? 700 : 500 }}
+                    onClick={() => { if (delAsk === c.id) { setData(p => ({ ...p, claims: p.claims.filter(x => x.id !== c.id) })); setDelAsk(null); toast?.("Claim deleted"); } else { window.fx?.haptic(); setDelAsk(c.id); } }}>{delAsk === c.id ? "Delete?" : "✕"}</button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+      {setupSheet}
+    </div>
+  );
 
   return (
     <div className="page fit">
       <NavHeader title="Benefits" />
       <div className="page-inner">
-        <LiquidCard variant="ben" kicker={`${who === "emp" ? "Employee" : "Dependent"} · ${yr}`}
+        <LiquidCard variant="ben" pill={pendingAll.length > 0 ? <button className="lg-pill" style={{ border: "none", font: "inherit", color: "inherit" }} onClick={() => { window.fx?.haptic(); setSheet(null); setView("history"); window.scrollTo(0, 0); }}><i style={followAll.length ? { background: "#FFB347", boxShadow: "0 0 8px #FFB347" } : undefined} />{followAll.length ? `${followAll.length} to follow up` : `${pendingAll.length} awaiting approval`}</button> : null} kicker={`${who === "emp" ? "Employee" : "Dependent"} · ${yr}`}
           big={needSetup ? "Set up" : benAmt(sgd.reduce((a, b) => a + Math.max(0, bal(b.key)), 0), "SGD")} sub={needSetup ? "Tap + to enter this year's entitlement" : `left to claim · ${benAmt(totUsed, "SGD")} claimed`}
-          ringPct={pct} ringText={`${pct}%`} ringSub="used" fill={totEnt > 0 ? 100 - pct : 0} onRing={() => needSetup && setSetupOpen(true)}
+          ringPct={pct} ringText={`${pct}%`} ringSub="used" fill={totEnt > 0 ? 100 - pct : 0} onRing={() => needSetup && setSetupOpen("setup")}
+          icon={<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M2.2 8a5.8 5.8 0 101.7-4.1" stroke="#fff" strokeWidth="1.8" strokeLinecap="round" /><path d="M2 1.8v2.6h2.6" stroke="#fff" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /><path d="M8 4.9V8l2.1 1.4" stroke="#fff" strokeWidth="1.8" strokeLinecap="round" /></svg>}
+          onIcon={() => { window.fx?.haptic(); setSheet(null); setView("history"); window.scrollTo(0, 0); }}
           caps={<>{ward && <span className="lg-cap"><b>{r2(bal(ward.key))}</b> ward days</span>}<span className="lg-cap"><b>{nClaims}</b> claim{nClaims === 1 ? "" : "s"}</span></>} />
 
         <div className="wp-seg">
@@ -1569,7 +1656,7 @@ function BenefitsPage({ toast, addSignal }) {
           {list.map(b => {
             const e = Number(ent[b.key]) || 0, u = used(b.key), left = r2(e - u), p = e > 0 ? Math.min(100, u / e * 100) : 0;
             return (
-              <button key={b.key} className="ben-card" onClick={() => { window.fx?.haptic(); needSetup ? setSetupOpen(true) : setSheet(b.key); }}>
+              <button key={b.key} className="ben-card" onClick={() => { window.fx?.haptic(); needSetup ? setSetupOpen("setup") : setSheet(b.key); }}>
                 <div className="bn">{b.name}{b.sub && <small>{b.sub}</small>}</div>
                 <div className={"bb" + (left < 0 ? " over" : "")}>{needSetup ? "—" : left < 0 ? benAmt(-left, b.unit) + " over" : benAmt(left, b.unit)}</div>
                 <div className="bbar"><i style={{ width: `${100 - p}%` }} /></div>
@@ -1580,81 +1667,107 @@ function BenefitsPage({ toast, addSignal }) {
         </div>
       </div>
 
-      {setupOpen && <BenefitSetupSheet first={first} yr={yr} prevEnt={years.length ? data.ent[years[years.length - 1]] : {}} onLater={() => setSetupOpen(false)} onDone={saveSetup} />}
-      {sheet && <BenefitClaimSheet key={sheet} who={who} initialKey={sheet} ent={ent} yr={yr} claims={data.claims} used={used}
+      {setupSheet}
+      {sheet && <BenefitClaimSheet key={sheet} who={who} initialKey={sheet} ent={ent} used={used}
         onClose={() => setSheet(null)}
-        onAdd={(c) => { setData(p => ({ ...p, claims: [{ id: Date.now(), ...c }, ...p.claims] })); toast?.(`Claim logged · ${benAmt(c.amount, BENEFITS.find(b => b.key === c.key).unit)}`); setSheet(null); }}
-        onDelete={(id) => setData(p => ({ ...p, claims: p.claims.filter(c => c.id !== id) }))}
-        onEnt={(key, v) => setData(p => ({ ...p, ent: { ...p.ent, [yr]: { ...(p.ent[yr] || {}), [key]: Math.max(0, parseFloat(v) || 0) } } }))} />}
+        onAdd={(c) => { setData(p => ({ ...p, claims: [{ id: Date.now(), ...c }, ...p.claims] })); toast?.(`Claim logged · ${benAmt(c.amount, findBen(c.key).unit)}`); setSheet(null); }} />}
     </div>
   );
 }
 
 // First use: entitlement + balance now. New year: entitlement only (filled in from last year).
-function BenefitSetupSheet({ first, yr, prevEnt, onLater, onDone }) {
-  const [v, setV] = useState(() => { const o = {}; BENEFITS.forEach(b => { o[b.key] = prevEnt && prevEnt[b.key] !== undefined ? String(prevEnt[b.key]) : ""; }); return o; });
-  const [bn, setBn] = useState(() => { const o = {}; BENEFITS.forEach(b => { o[b.key] = ""; }); return o; });
+function BenefitSetupSheet({ mode, yr, prevEnt, curBal, custom, onLater, onDone }) {
+  const first = mode === "first", edit = mode === "edit", two = first || edit;
+  const [cu, setCu] = useState(() => custom || []);
+  const list = [...BENEFITS, ...cu.filter(b => !b.removed)];
+  const [adding, setAdding] = useState(false);
+  const [nName, setNName] = useState(""), [nWho, setNWho] = useState("emp"), [nUnit, setNUnit] = useState("SGD");
+  const [rmAsk, setRmAsk] = useState(null);
+  const addBen = () => {
+    const name = nName.trim(); if (!name) return;
+    const key = "c_" + Date.now().toString(36);
+    setCu(p => [...p, { key, who: nWho, name, unit: nUnit, custom: true }]);
+    setV(p => ({ ...p, [key]: "" })); setBn(p => ({ ...p, [key]: "" }));
+    setNName(""); setAdding(false); window.fx?.haptic();
+  };
+  const [v, setV] = useState(() => { const o = {}; allBen().forEach(b => { o[b.key] = prevEnt && prevEnt[b.key] !== undefined ? String(prevEnt[b.key]) : ""; }); return o; });
+  const [bn, setBn] = useState(() => { const o = {}; allBen().forEach(b => { o[b.key] = curBal ? curBal[b.key] : ""; }); return o; });
   const clean = x => x.replace(/[^0-9.]/g, "");
   const groups = [["emp", "Employee"], ["dep", "Dependent"]];
   return (
     <Sheet onClose={onLater}>
       <div style={{ textAlign: "center", padding: "10px 8px 4px" }}>
-        <div style={{ fontSize: 34, lineHeight: 1 }}>{first ? "🩺" : "🎉"}</div>
-        <div style={{ fontSize: 22, fontWeight: 700, marginTop: 8 }}>{first ? "Set up your benefits" : `Benefits for ${yr}`}</div>
-        <div style={{ fontSize: 15, color: "var(--label2)", marginTop: 4 }}>{first ? "Enter each benefit's yearly entitlement, and the balance you have now." : `Enter this year's entitlements. Every benefit starts fresh for ${yr}.`}</div>
+        {!edit && <div style={{ fontSize: 34, lineHeight: 1 }}>{first ? "🩺" : "🎉"}</div>}
+        <div style={{ fontSize: 22, fontWeight: 700, marginTop: 8 }}>{edit ? `Entitlements ${yr}` : first ? "Set up your benefits" : `Benefits for ${yr}`}</div>
+        <div style={{ fontSize: 15, color: "var(--label2)", marginTop: 4 }}>{two ? "Yearly entitlement and the balance shown in your portal." : `Enter this year's entitlements. Every benefit starts fresh for ${yr}.`}</div>
       </div>
       {groups.map(([g, gl]) => (
         <div key={g}>
           <div className="section-label">{gl}</div>
           <div className="group">
-            {first && <div className="row ben-hd"><span style={{ flex: 1 }} /><span>Yearly</span><span>Balance now</span></div>}
-            {BENEFITS.filter(b => g === "emp" ? b.who !== "dep" : b.who === "dep").map(b => (
+            {two && <div className="row ben-hd"><span style={{ flex: 1 }} /><span>Yearly</span><span>Balance now</span></div>}
+            {list.filter(b => g === "emp" ? b.who !== "dep" : b.who === "dep").map(b => (
               <div key={b.key} className="row" style={{ "--inset": "16px", padding: "8px 16px", gap: 8 }}>
                 <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ fontSize: 15.5 }}>{b.name}</div>
+                  <div style={{ fontSize: 15.5, overflowWrap: "anywhere" }}>{b.name}</div>
                   {b.sub && <div style={{ fontSize: 12, color: "var(--label3)" }}>{b.sub}</div>}
+                  {b.custom && <button className="nav-btn" style={{ fontSize: 12, padding: 0, color: rmAsk === b.key ? "var(--orange)" : "var(--label3)", fontWeight: rmAsk === b.key ? 700 : 500 }}
+                    onClick={() => { if (rmAsk === b.key) { setCu(p => p.map(x => x.key === b.key ? { ...x, removed: true } : x)); setRmAsk(null); } else { window.fx?.haptic(); setRmAsk(b.key); } }}>{rmAsk === b.key ? "Tap again to remove" : (b.who === "both" ? "Shared · " : "") + "Remove"}</button>}
                 </div>
                 <span className="ben-unit">{b.unit === "Days" ? "days" : "S$"}</span>
                 <input type="text" inputMode="decimal" className="field field-right tnum ben-in" value={v[b.key]} placeholder="0" onChange={e => setV(p => ({ ...p, [b.key]: clean(e.target.value) }))} />
-                {first && <input type="text" inputMode="decimal" className="field field-right tnum ben-in" value={bn[b.key]} placeholder={v[b.key] || "same"} onChange={e => setBn(p => ({ ...p, [b.key]: clean(e.target.value) }))} />}
+                {two && <input type="text" inputMode="decimal" className="field field-right tnum ben-in" value={bn[b.key]} placeholder={v[b.key] || "same"} onChange={e => setBn(p => ({ ...p, [b.key]: clean(e.target.value) }))} />}
               </div>
             ))}
           </div>
         </div>
       ))}
-      <div className="section-footer">{first ? "Balance now: what your portal shows today. Leave blank if nothing is used yet." : "Last year's claims stay in each benefit's history."} You can change entitlements later by tapping a benefit.</div>
-      <ActionRow onCancel={onLater} cancelLabel="Later" style={{ marginTop: 14 }}>
-        <HaloPill label={first ? "Save" : `Start ${yr}`} doneLabel="Done ✓" onConfirm={() => onDone(v, first ? bn : null)} />
+      {!adding ? (
+        <div className="group" style={{ marginTop: 14 }}>
+          <button className="row" style={{ color: "var(--blue)", fontSize: 16 }} onClick={() => { window.fx?.haptic(); setAdding(true); }}>+ Add benefit</button>
+        </div>
+      ) : (
+        <>
+          <div className="section-label">New benefit</div>
+          <div className="group">
+            <div className="row" style={{ padding: "8px 16px" }}><input type="text" className="field" autoFocus placeholder="Name (e.g. Optical)" value={nName} onChange={e => setNName(e.target.value)} /></div>
+            <div className="row" style={{ padding: "8px 12px", display: "block" }}><Segmented value={nWho} onChange={setNWho} options={[{ value: "emp", label: "Employee" }, { value: "dep", label: "Dependent" }, { value: "both", label: "Shared" }]} /></div>
+            <div className="row" style={{ padding: "8px 12px", display: "block" }}><Segmented value={nUnit} onChange={setNUnit} options={[{ value: "SGD", label: "S$" }, { value: "Days", label: "Days" }]} /></div>
+          </div>
+          <div style={{ display: "flex", justifyContent: "flex-end", gap: 18, padding: "10px 6px 0" }}>
+            <button className="nav-btn" onClick={() => { setAdding(false); setNName(""); }}>Cancel</button>
+            <button className="nav-btn bold" disabled={!nName.trim()} style={{ opacity: nName.trim() ? 1 : .4 }} onClick={addBen}>Add</button>
+          </div>
+        </>
+      )}
+      {!edit && <div className="section-footer">{first ? "Leave balance blank if nothing is used yet. " : "Last year's claims stay in History. "}To change later: History → Entitlements.</div>}
+      <ActionRow onCancel={onLater} cancelLabel={edit ? "Cancel" : "Later"} style={{ marginTop: 14 }}>
+        <HaloPill label={edit || first ? "Save" : `Start ${yr}`} doneLabel="Done ✓" onConfirm={() => onDone(v, two ? bn : null, cu)} />
       </ActionRow>
     </Sheet>
   );
 }
 
-function BenefitClaimSheet({ who, initialKey, ent, yr, claims, used, onClose, onAdd, onDelete, onEnt }) {
+function BenefitClaimSheet({ who, initialKey, ent, used, onClose, onAdd }) {
   const opts = benFor(who);
   const [key, setKey] = useState(initialKey);
-  const b = BENEFITS.find(x => x.key === key) || opts[0];
+  const b = opts.find(x => x.key === key) || opts[0];
   const [amt, setAmt] = useState("");
   const [date, setDate] = useState(todayISO());
   const [note, setNote] = useState("");
-  const [entDraft, setEntDraft] = useState(String(Number(ent[key]) || 0));
-  useEffect(() => { setEntDraft(String(Number(ent[key]) || 0)); }, [key]);
+  const [status, setStatus] = useState("submitted");
   const e = Number(ent[key]) || 0, u = used(key), left = r2(e - u);
-  const mine = claims.filter(c => c.key === key).sort((a, c) => String(c.date).localeCompare(String(a.date)));
-  const thisYear = mine.filter(c => String(c.date || "").startsWith(yr)), older = mine.filter(c => !String(c.date || "").startsWith(yr));
-  const [delAsk, setDelAsk] = useState(null);
   const valid = parseFloat(amt) > 0;
-  const fmtD = d => parseDue(d).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
   return (
-    <Sheet onClose={onClose}>
+    <Sheet onClose={onClose} className="fixed-sheet">
       <SheetBar title="Log Claim" onCancel={onClose} />
       <div className="scroll-x" style={{ marginBottom: 10 }}>
-        {opts.map(o => <button key={o.key} className="chip" onClick={() => { window.fx?.haptic(); setKey(o.key); setDelAsk(null); }}
+        {opts.map(o => <button key={o.key} className="chip" onClick={() => { window.fx?.haptic(); setKey(o.key); }}
           style={{ background: key === o.key ? (who === "emp" ? "var(--pink)" : "var(--purple)") : "var(--fill)", color: key === o.key ? "#fff" : "var(--label)" }}>{benLabel(o)}</button>)}
       </div>
       <div style={{ display: "flex", alignItems: "baseline", gap: 8, margin: "2px 4px 10px" }}>
         <span style={{ fontFamily: "var(--round)", fontSize: 30, fontWeight: 700, color: left < 0 ? "var(--orange)" : "var(--label)" }}>{benAmt(Math.abs(left), b.unit)}</span>
-        <span style={{ fontSize: 15, color: "var(--label2)" }}>{left < 0 ? "over" : "left"} of {benAmt(e, b.unit)}</span>
+        <span style={{ fontSize: 15, color: "var(--label2)" }}>{left < 0 ? `over · limit ${benAmt(e, b.unit)}` : `left of ${benAmt(e, b.unit)}`}</span>
       </div>
       <div className="group">
         <div className="row" style={{ padding: "10px 16px", gap: 10 }}>
@@ -1664,37 +1777,12 @@ function BenefitClaimSheet({ who, initialKey, ent, yr, claims, used, onClose, on
         </div>
         <div className="row" style={{ padding: "8px 16px" }}><span className="row-label">Date</span><DateField value={date} onChange={setDate} short /></div>
         <div className="row" style={{ padding: "8px 16px" }}><input type="text" className="field" placeholder="Note (clinic, receipt no.)" value={note} onChange={ev => setNote(ev.target.value)} /></div>
+        <div className="row" style={{ padding: "8px 12px", display: "block" }}><Segmented value={status} onChange={v => { window.fx?.haptic(); setStatus(v); }} options={[{ value: "submitted", label: "Submitted" }, { value: "approved", label: "Approved" }]} /></div>
       </div>
       <ActionRow onCancel={onClose} style={{ marginTop: 14 }}>
-        <HaloPill label="Save Claim" doneLabel="Saved ✓" disabled={!valid} onConfirm={() => valid && onAdd({ key, who: b.who === "both" ? who : b.who, amount: r2(parseFloat(amt)), date: date || todayISO(), note: note.trim() })} />
+        <HaloPill label="Save Claim" doneLabel="Saved ✓" disabled={!valid} onConfirm={() => valid && onAdd({ key, who: b.who === "both" ? who : b.who, amount: r2(parseFloat(amt)), date: date || todayISO(), note: note.trim(), status, subDate: todayISO() })} />
       </ActionRow>
 
-      <div className="section-label">{yr} claims · {benLabel(b)}</div>
-      {thisYear.length === 0 ? <div className="group" style={{ padding: "12px 16px", fontSize: 15, color: "var(--label2)" }}>No claims yet this year.</div> :
-        <div className="group">
-          {thisYear.map(c => (
-            <div key={c.id} className="row" style={{ "--inset": "16px", padding: "9px 12px 9px 16px", gap: 10 }}>
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontSize: 15.5 }}>{benAmt(c.amount, b.unit)}{b.key === "fam_op" && c.who && !c.opening && <span style={{ fontSize: 12, color: "var(--label3)" }}> · {c.who === "dep" ? "Dependent" : "Employee"}</span>}</div>
-                <div style={{ fontSize: 12.5, color: "var(--label2)" }}>{fmtD(c.date)}{c.note ? ` · ${c.note}` : ""}</div>
-              </div>
-              <button className="nav-btn" style={{ fontSize: 14, padding: "4px 6px", color: delAsk === c.id ? "var(--red)" : "var(--label3)", fontWeight: delAsk === c.id ? 700 : 500 }}
-                onClick={() => { if (delAsk === c.id) { onDelete(c.id); setDelAsk(null); } else { window.fx?.haptic(); setDelAsk(c.id); } }}>{delAsk === c.id ? "Delete?" : "✕"}</button>
-            </div>
-          ))}
-        </div>}
-      {older.length > 0 && <div className="section-footer">{older.length} claim{older.length > 1 ? "s" : ""} from earlier years kept in history.</div>}
-
-      <div className="section-label">Yearly entitlement ({yr})</div>
-      <div className="group">
-        <div className="row" style={{ padding: "8px 16px", gap: 10 }}>
-          <span className="row-label">{b.name}</span>
-          <span style={{ color: "var(--label3)" }}>{b.unit === "Days" ? "days" : "S$"}</span>
-          <input type="text" inputMode="decimal" className="field field-right tnum" style={{ width: 110 }} value={entDraft}
-            onChange={ev => setEntDraft(ev.target.value.replace(/[^0-9.]/g, ""))} onBlur={() => { if (String(Number(ent[key]) || 0) !== entDraft) { onEnt(key, entDraft); window.fx?.haptic(); } }} />
-        </div>
-      </div>
-      <div className="section-footer">Starts fresh every 1 January.{b.key === "fam_op" ? " Shared by employee and dependents." : ""}</div>
     </Sheet>
   );
 }
@@ -2120,7 +2208,11 @@ function LeaveTracker({ onLogsChanged, initialTab, toast, addSignal }) {
         };
         return (
           <Sheet onClose={() => setLogModal(null)} className="fixed-sheet">
-            <SheetBar left={null} title="Log Leave" right={null} />
+            <SheetBar left={null} title="Log Leave" right={
+              <button className="nav-btn" aria-label="Adjust balance" onClick={() => { window.fx?.haptic(); setAdjOpen(o => !o); setDelAsk(null); }}
+                style={{ width: 34, height: 34, borderRadius: 17, display: "inline-flex", alignItems: "center", justifyContent: "center", padding: 0, background: adjOpen ? tint("var(--blue)", 18) : "var(--fill)", color: adjOpen ? "var(--blue)" : "var(--label2)" }}>
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none"><path d="M4 7h9M17 7h3M4 17h3M11 17h9" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" /><circle cx="15" cy="7" r="2.3" stroke="currentColor" strokeWidth="2.1" /><circle cx="9" cy="17" r="2.3" stroke="currentColor" strokeWidth="2.1" /></svg>
+              </button>} />
 
             {/* 1. leave type */}
             <div style={{ margin: "0 -16px 4px" }}>
@@ -2143,8 +2235,19 @@ function LeaveTracker({ onLogsChanged, initialTab, toast, addSignal }) {
             </div>
 
 
-            {/* 3. date */}
+            {/* 5. remark + switches */}
             <div className="group" style={{ marginTop: 4 }}>
+              <div className="row"><input className="field" value={logReason} onChange={e => setLogReason(e.target.value)} placeholder={placeholder} /></div>
+              {!top && cur.id === "sick" && (
+                <div className="row"><span className="row-label">SLWOMC <span style={{ color: "var(--label3)", fontSize: 14 }}>{r2(Math.max(0, SLWMC_LIMIT - slwmcUsed))} left</span></span><Switch on={logSLW} onChange={setLogSLW} /></div>
+              )}
+              {!top && (
+                <div className="row"><span className="row-label">Submitted in the system</span><Switch on={logSubmitted} onChange={setLogSubmitted} /></div>
+              )}
+            </div>
+
+            {/* 3. date */}
+            <div className="group" style={{ marginTop: 12 }}>
               <div className="row" style={{ gap: 10, justifyContent: "center" }}>
                 <DateField short value={logDate} onChange={v => { setLogDate(v); const n = parseFloat(logAmt); setLogDateTo(cur.unit === "days" && n > 0 ? endAfterWorkdays(v, n) : ""); }} />
                 <span style={{ color: "var(--label3)" }}>→</span>
@@ -2168,29 +2271,15 @@ function LeaveTracker({ onLogsChanged, initialTab, toast, addSignal }) {
                 style={{ width: 70, height: 40, borderRadius: 11, border: "none", outline: "none", textAlign: "center", background: !quickIsOn && logAmt ? accent : "var(--fill)", color: !quickIsOn && logAmt ? "#fff" : "var(--label)", fontWeight: 600, fontSize: 15 }} />
             </div>
 
-            {/* 5. remark + switches */}
-            <div className="group" style={{ marginTop: 14 }}>
-              <div className="row"><input className="field" value={logReason} onChange={e => setLogReason(e.target.value)} placeholder={placeholder} /></div>
-              {!top && cur.id === "sick" && (
-                <div className="row"><span className="row-label">SLWOMC <span style={{ color: "var(--label3)", fontSize: 14 }}>{r2(Math.max(0, SLWMC_LIMIT - slwmcUsed))} left</span></span><Switch on={logSLW} onChange={setLogSLW} /></div>
-              )}
-              {!top && (
-                <div className="row"><span className="row-label">Submitted in the system</span><Switch on={logSubmitted} onChange={setLogSubmitted} /></div>
-              )}
-            </div>
-
             {/* 6. confirm */}
             <ActionRow onCancel={() => setLogModal(null)} className="float-act">
               <HaloPill label="Log Leave" disabled={!logAmt || !logDate} onConfirm={confirmLog} />
             </ActionRow>
 
             {/* 7. adjust balance (fold-out) */}
-            <div className="group" style={{ marginTop: 20 }}>
-              <button className="row" onClick={() => { window.fx?.haptic(); setAdjOpen(o => !o); }} style={{ color: "var(--label2)", fontSize: 15 }}>
-                <span className="row-label">Adjust balance</span>
-                <span className="chev" style={{ transform: adjOpen ? "rotate(90deg)" : "none", transition: "transform .25s" }}><Chevron /></span>
-              </button>
-              {adjOpen && (<>
+            {adjOpen && <div className="section-label" style={{ marginTop: 18 }}>Adjust balance · {cur.label}</div>}
+            {adjOpen && <div className="group">
+              {(<>
                 {(x.uncapped ? [["used", `${cur.unit} used`]] : [["cf", "Brought forward"], ["total", "This year"], ["used", "Used (total)"]]).map(([f, lb]) => (
                   <div key={f} className="row"><span className="row-label">{lb}</span>
                     <input type="text" inputMode="decimal" className="field field-right tnum" style={{ width: 110 }} value={adjDraft[f] ?? ""} placeholder={String(r2(cur[f] || 0))}
@@ -2202,12 +2291,12 @@ function LeaveTracker({ onLogsChanged, initialTab, toast, addSignal }) {
                   <button className="capsule" disabled={!Object.values(adjDraft).some(v => v !== "")} onClick={saveAdj}
                     style={{ background: Object.values(adjDraft).some(v => v !== "") ? "var(--blue)" : "var(--fill)", color: Object.values(adjDraft).some(v => v !== "") ? "#fff" : "var(--label3)", padding: "7px 16px", fontSize: 15 }}>Save</button>
                 </div>
-                <button className="row" style={{ justifyContent: "center", color: "var(--red)", fontWeight: delAsk === cur.id ? 700 : 500, fontSize: 15 }}
+                <button className="row" style={{ justifyContent: "center", color: "var(--orange)", fontWeight: delAsk === cur.id ? 700 : 500, fontSize: 15 }}
                   onClick={() => { if (delAsk === cur.id) { const lb = cur.label; setDelAsk(null); setLogModal(null); deleteLeave(cur.id); toast?.(`${lb} deleted`); } else { window.fx?.haptic("heavy"); setDelAsk(cur.id); } }}>
                   {delAsk === cur.id ? `Tap again to delete ${cur.label} and its history` : `Delete ${cur.label}`}
                 </button>
               </>)}
-            </div>
+            </div>}
           </Sheet>
         );
       })()}
@@ -2335,6 +2424,7 @@ function LeaveTracker({ onLogsChanged, initialTab, toast, addSignal }) {
 function App() {
   // Unsubmitted leave count for the Leave tab badge
   const [unsubmittedCount, setUnsubmittedCount] = useState(0);
+  const [benFollow, setBenFollow] = useState(() => benFollowUpCount());
   const refreshUnsubmittedLeave = () => {
     try {
       const logs = JSON.parse(localStorage.getItem("mytasks_leave_logs") || "[]");
@@ -2589,7 +2679,7 @@ function App() {
           if (parsed.tasks?.subcats) setSubcats(parsed.tasks.subcats);
           if (parsed.leave?.leaves) { try { localStorage.setItem("mytasks_leaves", JSON.stringify(parsed.leave.leaves)); } catch { } }
           if (parsed.leave?.leaveLogs) { try { localStorage.setItem("mytasks_leave_logs", JSON.stringify(parsed.leave.leaveLogs)); } catch { } }
-          if (parsed.benefits) { try { localStorage.setItem("mytasks_benefits", JSON.stringify(parsed.benefits)); } catch { } setBenKey(k => k + 1); }
+          if (parsed.benefits) { try { localStorage.setItem("mytasks_benefits", JSON.stringify(parsed.benefits)); } catch { } setBenKey(k => k + 1); setBenFollow(benFollowUpCount()); }
           if (parsed.expense) {
             try { localStorage.setItem("expense_tracker_sgd_myr_clean_v3", JSON.stringify(parsed.expense)); } catch { }
             await sendExpenseImport(parsed.expense);
@@ -2611,7 +2701,7 @@ function App() {
     { key: "expense", label: "Expense", icon: <svg width="24" height="24" viewBox="0 0 24 24" fill="none"><rect x="2.5" y="5" width="19" height="14" rx="3" stroke="currentColor" strokeWidth="1.8" /><path d="M2.5 9.5h19" stroke="currentColor" strokeWidth="1.8" /><path d="M6 15h4" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg> },
     { key: "tasks", label: "To Do", badge: urgentItems.length, icon: <svg width="24" height="24" viewBox="0 0 24 24" fill="none"><circle cx="5" cy="6.5" r="1.6" fill="currentColor" /><circle cx="5" cy="12" r="1.6" fill="currentColor" /><circle cx="5" cy="17.5" r="1.6" fill="currentColor" /><path d="M9.5 6.5h11M9.5 12h11M9.5 17.5h11" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg> },
     { key: "leave", label: "Leave", badge: unsubmittedCount, icon: <svg width="24" height="24" viewBox="0 0 24 24" fill="none"><rect x="3" y="4.5" width="18" height="16" rx="3" stroke="currentColor" strokeWidth="1.8" /><path d="M8 2.5v4M16 2.5v4M3 10h18" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg> },
-    { key: "benefits", label: "Benefits", icon: <svg width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M12 3.2l7 2.6v5.6c0 4.6-3 8.1-7 9.4-4-1.3-7-4.8-7-9.4V5.8z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" /><path d="M12 8.5v6M9 11.5h6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg> },
+    { key: "benefits", label: "Benefits", badge: benFollow, icon: <svg width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M12 3.2l7 2.6v5.6c0 4.6-3 8.1-7 9.4-4-1.3-7-4.8-7-9.4V5.8z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" /><path d="M12 8.5v6M9 11.5h6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg> },
   ];
   const SLOT = { expense: 0, tasks: 1, leave: 3, benefits: 4 };
   const tabIdx = SLOT[mainPage] ?? 0;
@@ -2628,7 +2718,7 @@ function App() {
       icon: <svg width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19.5h14" stroke="#fff" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" /></svg> },
   };
   const plus = PLUS[mainPage] || PLUS.expense;
-  // Hold the + button for 3 seconds to open the Data page (backup / restore)
+  // Hold the + button for 1 second to open the Data page (backup / restore)
   const holdRef = useRef({ t: null, fired: false, x: 0, y: 0 });
   const endHold = () => {
     const h = holdRef.current; clearTimeout(h.t); h.t = null; document.body.classList.remove("plus-holding");
@@ -2647,7 +2737,7 @@ function App() {
       try { const w = expenseIframeRef.current?.contentWindow; w && w.__resetHome && w.__resetHome(); } catch { }
       setExpSheet(false); document.body.classList.remove("exp-sheet");
       goPage("data");
-    }, 3000);
+    }, 1000);
   };
   const onPlus = (e) => {
     if (holdRef.current.fired) { holdRef.current.fired = false; return; }
@@ -2685,7 +2775,7 @@ function App() {
       {TABS.slice(0, 2).map(tabBtn)}
       <div className="plus-slot">
         <svg className="hold-ring" viewBox="0 0 64 64"><circle cx="32" cy="32" r="29" /></svg>
-        <button className="plus-btn" aria-label={plus.label + " · hold 3s for Data"} onClick={onPlus} onPointerDown={startHold} onContextMenu={e => e.preventDefault()} style={{ background: plus.g, boxShadow: `0 10px 24px -8px ${plus.sh}, inset 0 1px 0 rgba(255,255,255,.35)` }}>
+        <button className="plus-btn" aria-label={plus.label + " · hold for Data"} onClick={onPlus} onPointerDown={startHold} onContextMenu={e => e.preventDefault()} style={{ background: plus.g, boxShadow: `0 10px 24px -8px ${plus.sh}, inset 0 1px 0 rgba(255,255,255,.35)` }}>
           <span className="plus-ic" key={mainPage}>{plus.icon}</span>
         </button>
       </div>
@@ -2917,7 +3007,7 @@ function App() {
   if (mainPage === "benefits") return (
     <div {...pageSwipeProps}>
       {expenseLayer}
-      <div key="benefits" style={animStyle}><BenefitsPage key={benKey} toast={showToast} addSignal={benAddSignal} /></div>
+      <div key="benefits" style={animStyle}><BenefitsPage key={benKey} toast={showToast} addSignal={benAddSignal} onChanged={() => setBenFollow(benFollowUpCount())} /></div>
       <TabBar />
       {toastEl}
     </div>
