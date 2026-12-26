@@ -1351,7 +1351,7 @@ function LeaveHero({ leaves, unsubmitted, overdue = 0, onPill, onHistory, onCale
       onIcon={onHistory}
       big={Number.isInteger(remaining) ? Math.round(shown) : shown.toFixed(1)} small={`${main.unit} left`}
       sub={sp.cfLeft > 0 ? <>incl. <b>{sp.cfLeft}</b> brought forward</> : <><b>{r2(sp.used)}</b> of {sp.cap} used</>}
-      ringPct={sp.cap > 0 ? remaining / sp.cap * 100 : 0} ringText={`${sp.cap > 0 ? Math.round(remaining / sp.cap * 100) : 0}%`} ringSub="left" onRing={onHistory}
+      ringPct={sp.cap > 0 ? Math.min(100, sp.used / sp.cap * 100) : 0} ringText={`${sp.cap > 0 ? Math.min(100, Math.round(sp.used / sp.cap * 100)) : 0}%`} ringSub="used" onRing={onHistory}
       fill={sp.cap > 0 ? sp.used / sp.cap * 100 : 0}
       caps={<><span className="lg-cap"><b>{r2(sp.used)}</b> used</span>{(() => { const t = ymd(new Date()); const n = Object.keys(SG_PH).sort().find(k => k >= t && !/Mon off/.test(SG_PH[k])); return n ? <span className="lg-cap" role="button" onClick={onCalendar} style={{ cursor: "pointer" }}>Next PH <b>{parseDue(n).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}</b><svg width="7" height="11" viewBox="0 0 7 11" fill="none" style={{ marginLeft: 5, opacity: .8 }}><path d="M1.5 1.5l4 4-4 4" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg></span> : <span className="lg-cap">Resets 1 Jan</span>; })()}</>} />
   );
@@ -3039,7 +3039,7 @@ function App() {
             pill={overdueCount > 0 ? <span className="lg-pill"><i style={{ background: "#FFB347", boxShadow: "0 0 8px #FFB347" }} />{overdueCount} overdue</span> : null}
             big={Math.round(heroActive)} small={totalActive === 1 ? "task to do" : "tasks to do"}
             sub={<><b>{catActive("work")}</b> work · <b>{catActive("personal")}</b> personal</>}
-            ringPct={totalPct} ringText={`${totalPct}%`} ringSub="done" onRing={openHistory} fill={totalPct}
+            ringPct={items.length ? 100 - totalPct : 0} ringText={`${items.length ? 100 - totalPct : 0}%`} ringSub="left" onRing={openHistory} fill={items.length ? 100 - totalPct : 0}
             caps={<><span className="lg-cap"><b>{items.filter(i => !i.done && i.dueDate && daysUntil(i.dueDate) === 0).length}</b> due today</span><span className="lg-cap"><b>{totalDone}</b> done</span></>} />
 
           {/* Work / Personal */}
