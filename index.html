@@ -586,6 +586,10 @@ function(a,b,c){if(!Vd(b))throw Error(n(200));return Wd(null,a,b,!1,c)};Q.unmoun
       #rotate-cover svg { animation:rot-hint 2.2s var(--ease, ease) infinite; color:var(--label2); }
     }
     @keyframes rot-hint { 0%,25% { transform:rotate(-90deg); } 60%,100% { transform:rotate(0); } }
+    .page, .page-inner { -webkit-touch-callout:none; -webkit-user-select:none; user-select:none; }
+    .page input, .page textarea, .sheet input, .sheet textarea { -webkit-user-select:text; user-select:text; }
+    body.sub-hold .wp-seg { animation:sub-hold-pulse .9s ease-in-out infinite; }
+    @keyframes sub-hold-pulse { 0%,100% { box-shadow:0 0 0 0 rgba(10,132,255,0); transform:none; } 50% { box-shadow:0 0 0 3px rgba(10,132,255,.55); transform:scale(1.015); } }
     /* Benefits */
     .hero.lg.ben { --c1:#FF3B6F; --c2:#B04CFF; --l1:rgba(255,140,190,.5); --l2:rgba(200,70,220,.72); }
     .ben-grid { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:12px; }
@@ -5780,15 +5784,27 @@ function App() {
     return () => window.removeEventListener("message", onMsg);
   }, []);
   const pgSwipe = useRef(null);
+  const endHoldSub = () => {
+    const s0 = pgSwipe.current;
+    if (s0) clearTimeout(s0.timer);
+    document.body.classList.remove("sub-hold");
+  };
   const pageSwipeProps = {
     onTouchStart: e => {
-      const t = e.touches[0];
-      pgSwipe.current = {
-        x: t.clientX,
-        y: t.clientY,
-        t: Date.now(),
-        skip: !!e.target.closest?.(".backdrop,.scroll-x,input,textarea,select")
-      };
+      endHoldSub();
+      const t = e.touches[0],
+        s0 = {
+          x: t.clientX,
+          y: t.clientY,
+          t: Date.now(),
+          skip: !!e.target.closest?.(".backdrop,.scroll-x,input,textarea,select")
+        };
+      if (e.target.closest?.("nav.tabbar,.plus-slot,.plus-btn")) s0.skip = true;
+      if (!s0.skip && e.touches.length === 1) s0.timer = setTimeout(() => {
+        s0.hold = true;
+        document.body.classList.add("sub-hold");
+      }, 500);
+      pgSwipe.current = s0;
     },
     onTouchMove: e => {
       const s0 = pgSwipe.current;
@@ -5796,32 +5812,41 @@ function App() {
       const t = e.touches[0],
         dx = t.clientX - s0.x,
         dy = t.clientY - s0.y;
-      const dist = Math.hypot(dx, dy),
-        ratio = Math.abs(dy) / Math.max(1, Math.abs(dx));
-      if (dist >= 80 && ratio >= 0.7 && ratio <= 1.45 && Date.now() - s0.t < 600) {
-        if (dx > 0 && dy < 0) {
+      if (!s0.hold && Math.hypot(dx, dy) > 10) clearTimeout(s0.timer);
+      if (s0.hold) {
+        if (Math.abs(dx) >= 45 && Math.abs(dx) > Math.abs(dy)) {
           s0.done = true;
           window.dispatchEvent(new CustomEvent("subswipe", {
-            detail: 1
+            detail: dx < 0 ? 1 : -1
           }));
-          return;
         }
-        if (dx < 0 && dy > 0) {
-          s0.done = true;
-          window.dispatchEvent(new CustomEvent("subswipe", {
-            detail: -1
-          }));
-          return;
-        }
+        return;
       }
       if (Math.abs(dx) < 60 || Math.abs(dy) > Math.abs(dx) * 0.6) return;
       s0.done = true;
       stepPage(dx < 0 ? 1 : -1);
     },
     onTouchEnd: () => {
+      const s0 = pgSwipe.current;
+      if (s0 && s0.hold) window.__noClickUntil = Date.now() + 450;
+      endHoldSub();
+      pgSwipe.current = null;
+    },
+    onTouchCancel: () => {
+      endHoldSub();
       pgSwipe.current = null;
     }
   };
+  useEffect(() => {
+    const stop = e => {
+      if (window.__noClickUntil && Date.now() < window.__noClickUntil) {
+        e.stopPropagation();
+        e.preventDefault();
+      }
+    };
+    document.addEventListener("click", stop, true);
+    return () => document.removeEventListener("click", stop, true);
+  }, []);
   const animStyle = pageAnim ? {
     animation: `${pageAnim} .28s var(--ease) backwards`
   } : undefined;
