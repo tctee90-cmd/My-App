@@ -588,8 +588,11 @@ function(a,b,c){if(!Vd(b))throw Error(n(200));return Wd(null,a,b,!1,c)};Q.unmoun
     @keyframes rot-hint { 0%,25% { transform:rotate(-90deg); } 60%,100% { transform:rotate(0); } }
     .page, .page-inner { -webkit-touch-callout:none; -webkit-user-select:none; user-select:none; }
     .page input, .page textarea, .sheet input, .sheet textarea { -webkit-user-select:text; user-select:text; }
-    body.sub-hold .wp-seg { animation:sub-hold-pulse .9s ease-in-out infinite; }
-    @keyframes sub-hold-pulse { 0%,100% { box-shadow:0 0 0 0 rgba(10,132,255,0); transform:none; } 50% { box-shadow:0 0 0 3px rgba(10,132,255,.55); transform:scale(1.015); } }
+    /* press-and-hold sub tab mode: everything dims, the switch lifts and glows */
+    .page-inner > * { transition:opacity .2s ease, filter .2s ease; }
+    .wp-seg { position:relative; transition:transform .22s cubic-bezier(.3,1.5,.5,1), box-shadow .22s ease; }
+    body.sub-hold .page-inner > *:not(.wp-seg) { opacity:.28; filter:blur(1.5px); }
+    body.sub-hold .wp-seg { transform:scale(1.06); z-index:5; box-shadow:0 0 0 3px var(--blue), 0 12px 34px -6px color-mix(in srgb, var(--blue) 70%, transparent); }
     /* Benefits */
     .hero.lg.ben { --c1:#FF3B6F; --c2:#B04CFF; --l1:rgba(255,140,190,.5); --l2:rgba(200,70,220,.72); }
     .ben-grid { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:12px; }
@@ -5814,10 +5817,12 @@ function App() {
         dy = t.clientY - s0.y;
       if (!s0.hold && Math.hypot(dx, dy) > 10) clearTimeout(s0.timer);
       if (s0.hold) {
-        if (Math.abs(dx) >= 45 && Math.abs(dx) > Math.abs(dy)) {
-          s0.done = true;
+        if (s0.subX == null) s0.subX = s0.x;
+        const step = t.clientX - s0.subX;
+        if (Math.abs(step) >= 50) {
+          s0.subX = t.clientX;
           window.dispatchEvent(new CustomEvent("subswipe", {
-            detail: dx < 0 ? 1 : -1
+            detail: step < 0 ? 1 : -1
           }));
         }
         return;
@@ -5845,7 +5850,16 @@ function App() {
       }
     };
     document.addEventListener("click", stop, true);
-    return () => document.removeEventListener("click", stop, true);
+    const noScroll = e => {
+      if (document.body.classList.contains("sub-hold")) e.preventDefault();
+    };
+    document.addEventListener("touchmove", noScroll, {
+      passive: false
+    });
+    return () => {
+      document.removeEventListener("click", stop, true);
+      document.removeEventListener("touchmove", noScroll);
+    };
   }, []);
   const animStyle = pageAnim ? {
     animation: `${pageAnim} .28s var(--ease) backwards`
