@@ -592,8 +592,8 @@ function(a,b,c){if(!Vd(b))throw Error(n(200));return Wd(null,a,b,!1,c)};Q.unmoun
     .page-inner > * { transition:opacity .2s ease, filter .2s ease; }
     .wp-seg { position:relative; transition:transform .22s cubic-bezier(.3,1.5,.5,1), box-shadow .22s ease; }
     body.sub-hold .page-inner > *:not(.wp-seg) { opacity:.28; filter:blur(1.5px); }
-    body.sub-hold .page, body.sub-hold .page *:not(.wp-seg, .wp-seg *) { overflow:hidden !important; touch-action:none; -webkit-user-select:none; user-select:none; }
-    body.sub-hold .page button { pointer-events:none; }
+    nav.tabbar .tab { -webkit-touch-callout:none; -webkit-user-select:none; user-select:none; transition:transform .2s cubic-bezier(.3,1.5,.5,1); }
+    nav.tabbar .tab.holding { transform:scale(1.14); color:var(--blue); }
     body.sub-hold .wp-seg { transform:scale(1.06); z-index:5; box-shadow:0 0 0 3px var(--blue), 0 12px 34px -6px color-mix(in srgb, var(--blue) 70%, transparent); }
     /* Benefits */
     .hero.lg.ben { --c1:#FF3B6F; --c2:#B04CFF; --l1:rgba(255,140,190,.5); --l2:rgba(200,70,220,.72); }
@@ -5819,56 +5819,68 @@ function App() {
   };
   useEffect(() => {
     let h = null;
-    const clear = () => {
-      if (h) clearTimeout(h.timer);
-      h = null;
+    const finish = suppress => {
+      if (!h) return;
+      clearTimeout(h.timer);
+      try {
+        h.node.removeEventListener("touchmove", move);
+        h.node.removeEventListener("touchend", end);
+        h.node.removeEventListener("touchcancel", end);
+      } catch (_) {}
+      document.querySelectorAll("nav.tabbar .tab.holding").forEach(b => b.classList.remove("holding"));
       document.body.classList.remove("sub-hold");
-    };
-    const start = e => {
-      clear();
-      if (e.touches.length !== 1) return;
-      const tg = e.target;
-      if (tg.closest?.("nav.tabbar,.plus-slot,.backdrop,.sheet,input,textarea,select,iframe")) return;
-      if (!document.querySelector(".page .wp-seg")) return;
-      const t = e.touches[0];
-      h = {
-        x: t.clientX,
-        y: t.clientY,
-        lx: t.clientX,
-        on: false,
-        t0: Date.now()
-      };
-      h.timer = setTimeout(() => {
-        if (!h) return;
-        h.on = true;
-        h.ax = h.lx;
-        document.body.classList.add("sub-hold");
-      }, 450);
+      if (suppress) window.__noClickUntil = Date.now() + 500;
+      h = null;
     };
     const move = e => {
       if (!h) return;
       const t = e.touches[0];
       if (!h.on) {
-        if (Math.hypot(t.clientX - h.x, t.clientY - h.y) > 16) {
-          clear();
-          return;
-        }
-        h.lx = t.clientX;
-        if (Date.now() - h.t0 > 160 && e.cancelable) e.preventDefault();
+        if (Math.hypot(t.clientX - h.x, t.clientY - h.y) > 14) finish(false);else h.lx = t.clientX;
         return;
       }
       if (e.cancelable) e.preventDefault();
       const step = t.clientX - h.ax;
-      if (Math.abs(step) >= 40) {
+      if (Math.abs(step) >= 35) {
         h.ax = t.clientX;
         window.dispatchEvent(new CustomEvent("subswipe", {
-          detail: step < 0 ? 1 : -1
+          detail: step < 0 ? -1 : 1
         }));
       }
     };
-    const end = () => {
-      if (h && h.on) window.__noClickUntil = Date.now() + 450;
-      clear();
+    const end = () => finish(!!(h && h.on));
+    const start = e => {
+      if (h) finish(false);
+      const btn = e.target.closest?.("nav.tabbar .tab[data-tab]");
+      if (!btn || e.touches.length !== 1) return;
+      const key = btn.dataset.tab;
+      if (key !== "tasks" && key !== "benefits") return;
+      const t = e.touches[0],
+        node = e.target;
+      h = {
+        key,
+        node,
+        x: t.clientX,
+        y: t.clientY,
+        lx: t.clientX,
+        on: false
+      };
+      node.addEventListener("touchmove", move, {
+        passive: false
+      });
+      node.addEventListener("touchend", end);
+      node.addEventListener("touchcancel", end);
+      h.timer = setTimeout(() => {
+        if (!h) return;
+        h.on = true;
+        h.ax = h.lx;
+        if (mainPageRef.current !== key) goPageRef.current(key);
+        btn.classList.add("holding");
+        document.body.classList.add("sub-hold");
+        try {
+          window.fx?.haptic();
+        } catch (_) {}
+      }, 350);
     };
     const stop = e => {
       if (window.__noClickUntil && Date.now() < window.__noClickUntil) {
@@ -5876,29 +5888,15 @@ function App() {
         e.preventDefault();
       }
     };
-    const ctx = e => {
-      if (document.body.classList.contains("sub-hold")) e.preventDefault();
-    };
     document.addEventListener("touchstart", start, {
       passive: true,
       capture: true
     });
-    document.addEventListener("touchmove", move, {
-      passive: false,
-      capture: true
-    });
-    document.addEventListener("touchend", end, true);
-    document.addEventListener("touchcancel", end, true);
     document.addEventListener("click", stop, true);
-    document.addEventListener("contextmenu", ctx, true);
     return () => {
-      clear();
+      finish(false);
       document.removeEventListener("touchstart", start, true);
-      document.removeEventListener("touchmove", move, true);
-      document.removeEventListener("touchend", end, true);
-      document.removeEventListener("touchcancel", end, true);
       document.removeEventListener("click", stop, true);
-      document.removeEventListener("contextmenu", ctx, true);
     };
   }, []);
   const animStyle = pageAnim ? {
@@ -6673,8 +6671,10 @@ function App() {
   };
   const tabBtn = tab => React.createElement("button", {
     key: tab.key,
+    "data-tab": tab.key,
     className: "tab" + (mainPage === tab.key ? " on" : ""),
-    onClick: () => tapTab(tab.key)
+    onClick: () => tapTab(tab.key),
+    onContextMenu: e => e.preventDefault()
   }, React.createElement("span", {
     className: "tab-ic",
     key: mainPage === tab.key ? "on" : "off"
