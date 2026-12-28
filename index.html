@@ -4578,7 +4578,7 @@ function LeaveTracker({
       style: {
         height: "100%",
         width: `${pct}%`,
-        background: warn ? "var(--red)" : l.color,
+        background: warn ? "var(--orange)" : l.color,
         borderRadius: 2,
         transition: "width .6s ease"
       }
@@ -4595,7 +4595,7 @@ function LeaveTracker({
         fontSize: 24,
         fontWeight: 700,
         lineHeight: 1.05,
-        color: warn ? "var(--red)" : "var(--label)"
+        color: warn ? "var(--orange)" : "var(--label)"
       }
     }, value), React.createElement("div", {
       style: {
@@ -4633,8 +4633,8 @@ function LeaveTracker({
           flexShrink: 0,
           padding: "2px 8px",
           borderRadius: 99,
-          background: tint(slwFull ? "var(--red)" : l.color, 16),
-          color: slwFull ? "var(--red)" : l.color,
+          background: tint(slwFull ? "var(--orange)" : l.color, 16),
+          color: slwFull ? "var(--orange)" : l.color,
           fontSize: 12,
           fontWeight: 600
         }
@@ -4741,8 +4741,8 @@ function LeaveTracker({
         display: "inline-flex",
         alignItems: "center",
         gap: 6,
-        background: l.submitted ? tint("var(--green)", 15) : tint("var(--red)", 14),
-        color: l.submitted ? "var(--green)" : "var(--red)",
+        background: l.submitted ? tint("var(--green)", 15) : tint("var(--orange)", 14),
+        color: l.submitted ? "var(--green)" : "var(--orange)",
         padding: "5px 11px",
         fontSize: 13
       }
@@ -5668,7 +5668,7 @@ function App() {
   const refreshUnsubmittedLeave = () => {
     try {
       const logs = JSON.parse(localStorage.getItem("mytasks_leave_logs") || "[]");
-      setUnsubmittedCount(Array.isArray(logs) ? logs.filter(isSubmitOverdue).length : 0);
+      setUnsubmittedCount(Array.isArray(logs) ? logs.filter(l => l.type !== "topup" && !l.submitted).length : 0);
     } catch {
       setUnsubmittedCount(0);
     }
