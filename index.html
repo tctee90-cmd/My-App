@@ -826,6 +826,8 @@ function(a,b,c){if(!Vd(b))throw Error(n(200));return Wd(null,a,b,!1,c)};Q.unmoun
     .lg-cap b { font-family:var(--round); font-weight:700; font-variant-numeric:tabular-nums; }
     .lg-liq svg path { fill:var(--l1); }
     .lg-ring { top:36px; width:72px; height:72px; }
+    .lg-top > .lg-pill, .lg-top > button.lg-pill { margin-right:86px; } /* pills sit left of the ring, same as Expense */
+    .lg-top .lg-l { min-width:0; } .lg-top .lg-k { overflow:hidden; text-overflow:ellipsis; } .lg-top > .lg-pill { flex-shrink:0; }
     .lg-ring svg { width:72px; height:72px; }
     .lg-ring b { font-size:15px; }
     .lg-main { right:100px; }
@@ -2494,25 +2496,24 @@ function LeaveHero({
       stroke: "#fff",
       strokeWidth: "1.8",
       strokeLinecap: "round"
-    })), unsubmitted.length > 0 && React.createElement("span", {
-      style: {
-        position: "absolute",
-        top: -5,
-        right: -7,
-        minWidth: 17,
-        height: 17,
-        padding: "0 4px",
-        borderRadius: 9,
-        background: overdue ? "#FFB347" : "#FFE08A",
-        color: "#1C1C1E",
-        fontSize: 11,
-        fontWeight: 700,
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center"
-      }
-    }, unsubmitted.length)),
+    }))),
     onIcon: onHistory,
+    pill: unsubmitted.length > 0 ? React.createElement("button", {
+      className: "lg-pill",
+      style: {
+        border: "none",
+        fontFamily: "inherit"
+      },
+      onClick: () => {
+        window.fx?.haptic();
+        onPill?.();
+      }
+    }, React.createElement("i", {
+      style: overdue > 0 ? {
+        background: "#FFB347",
+        boxShadow: "0 0 8px #FFB347"
+      } : undefined
+    }), unsubmitted.length, " to submit") : null,
     big: Number.isInteger(remaining) ? Math.round(shown) : shown.toFixed(1),
     small: `${main.unit} left`,
     sub: sp.cfLeft > 0 ? React.createElement(React.Fragment, null, "incl. ", React.createElement("b", null, sp.cfLeft), " brought forward") : React.createElement(React.Fragment, null, React.createElement("b", null, r2(sp.used)), " of ", sp.cap, " used"),
@@ -3379,8 +3380,7 @@ function BenefitsPage({
       className: "lg-pill",
       style: {
         border: "none",
-        font: "inherit",
-        color: "inherit"
+        fontFamily: "inherit"
       },
       onClick: () => {
         window.fx?.haptic();
@@ -3394,7 +3394,7 @@ function BenefitsPage({
         boxShadow: "0 0 8px #FFB347"
       } : undefined
     }), followAll.length ? `${followAll.length} to follow up` : `${pendingAll.length} awaiting approval`) : null,
-    kicker: `${who === "emp" ? "Employee" : "Dependent"} · ${yr}`,
+    kicker: pendingAll.length > 0 ? who === "emp" ? "Employee" : "Dependent" : `${who === "emp" ? "Employee" : "Dependent"} · ${yr}`,
     big: needSetup ? "Set up" : benAmt(sgd.reduce((a, b) => a + Math.max(0, bal(b.key)), 0), "SGD"),
     sub: needSetup ? "Tap + to enter this year's entitlement" : `left to claim · ${benAmt(totUsed, "SGD")} claimed`,
     ringPct: pct,
